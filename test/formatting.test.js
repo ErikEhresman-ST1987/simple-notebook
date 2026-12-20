@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readDocument, FORMAT_COMMANDS, createEditor } from "../src/editor.js";
+import { readDocument, FORMAT_COMMANDS, createEditor, preserveStructuralMarks } from "../src/editor.js";
 import { renderDocument } from "../src/document-render.js";
 import { documentFromBlocks, normalizeDocument, isValidDocument, documentText } from "../src/note-model.js";
 import { createBackup, serializeBackup, parseBackup } from "../src/backup.js";
@@ -147,4 +147,13 @@ test("composition prevents formatting and reading until text entry ends",()=>{
   assert.equal(changes.length,0);
   events.compositionend();
   assert.deepEqual(changes,[legacy]);
+});
+
+test("native list outdent stripping highlight retains original inline marks and alignment",()=>{
+  const before={version:2,blocks:[block("numbered","First"),{type:"numbered",depth:1,align:"center",spans:[span("Second",{bold:true,italic:true,underline:true,highlight:true,size:"extra-large"})]},block("numbered","Third")]};
+  const after=structuredClone(before);
+  delete after.blocks[1].depth;delete after.blocks[1].spans[0].highlight;delete after.blocks[1].align;
+  const fixed=preserveStructuralMarks(before,after,"outdent");
+  assert.deepEqual(fixed.blocks[1],{type:"numbered",align:"center",spans:before.blocks[1].spans});
+  assert.deepEqual(preserveStructuralMarks(before,after,"highlight"),after);
 });

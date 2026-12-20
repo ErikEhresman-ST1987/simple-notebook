@@ -94,7 +94,19 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
       }
       if (!applied) throw new Error("This formatting action was not applied.");
       if (host.textContent !== originalText) throw new Error("Formatting would change existing text.");
-      const after = read();
+      let after = read();
+      const corrected = preserveStructuralMarks(before, after, name);
+      if (JSON.stringify(corrected) !== JSON.stringify(after)) {
+        // A native structural command may strip unrelated inline marks. Restore
+        // them from the pre-command model, not the mutated native DOM.
+        const position = selection.rangeCount ? textBookmark(host, selection.getRangeAt(0)) : null;
+        host.replaceChildren(...renderDocument(corrected, doc));
+        host.style.cssText = originalStyle;
+        savedRange = position ? restoreTextBookmark(host, position) : null;
+        if (savedRange) { selection.removeAllRanges(); selection.addRange(savedRange); }
+        after = readDocument(host, corrected.version);
+        if (JSON.stringify(after) !== JSON.stringify(corrected)) throw new Error("Unable to retain all original formatting.");
+      }
       if (["indent", "outdent"].includes(name) && JSON.stringify(before.blocks) === JSON.stringify(after.blocks)) throw new Error("List indentation did not change.");
       version = after.version;
       rememberSelection();
@@ -127,6 +139,52 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
       doc.removeEventListener("selectionchange", rememberSelection);
     },
   };
+}
+
+const STRUCTURAL_COMMANDS = new Set(["paragraph","heading","subheading","bullet","numbered","indent","outdent","left","center","right"]);
+const blockText = block => block.spans.map(span => span.text).join("");
+// Structural formatting is not permission to modify unrelated inline marks.
+// If the block boundaries are unchanged, carry over the exact validated spans.
+export function preserveStructuralMarks(before, after, command) {
+  if (!STRUCTURAL_COMMANDS.has(command)) return after;
+  const aligned = before.blocks.length === after.blocks.length && before.blocks.every((block,i) => blockText(block) === blockText(after.blocks[i]));
+  if (!aligned) {
+    const flatten = model => { const spans = []; for (const block of model.blocks) for (const span of block.spans) appendSpan(spans, span.text.replace(/\n/g, ""), span); return spans; };
+    if (JSON.stringify(flatten(before)) !== JSON.stringify(flatten(after))) throw new Error("This action would change unrelated text formatting.");
+    return after;
+  }
+  const blocks = after.blocks.map((block,i) => {
+    const result = { ...block, spans: before.blocks[i].spans };
+    if (["indent","outdent","bullet","numbered"].includes(command)) {
+      delete result.align;
+      if (before.blocks[i].align) result.align = before.blocks[i].align;
+    }
+    return result;
+  });
+  return documentFromBlocks(blocks, after.version);
+}
+function textBookmark(host, range) {
+  function offset(node,index) {
+    const prefix = host.ownerDocument.createRange();
+    prefix.selectNodeContents(host); prefix.setEnd(node,index);
+    return prefix.toString().length;
+  }
+  return [offset(range.startContainer,range.startOffset),offset(range.endContainer,range.endOffset)];
+}
+function restoreTextBookmark(host,[start,end]) {
+  const doc=host.ownerDocument, walker=doc.createTreeWalker(host,4);
+  const nodes=[]; let node;
+  while ((node=walker.nextNode())) nodes.push(node);
+  function point(offset) {
+    for (const node of nodes) {
+      if (offset <= node.textContent.length) return [node,offset];
+      offset-=node.textContent.length;
+    }
+    return [host,host.childNodes.length];
+  }
+  const range=doc.createRange();
+  range.setStart(...point(start)); range.setEnd(...point(end));
+  return range;
 }
 
 // DOM paths are used only for rollback of one failed command, not persistence.

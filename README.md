@@ -31,7 +31,7 @@ v0.4 adds individual-note PDF export through the native browser/iPad print workf
 
 v0.5 adds direct, case-insensitive partial Search across active-note titles and complete structured note text. Search operates on the authoritative notes already loaded for the Notebook screen and adds no index, dependency, alternate database, or persisted search state. This increment remains subject to real-iPad verification.
 
-v0.6 (SN06) strengthened document validation, recovery, saves and offline update handling; real-iPad acceptance passed. v0.7 (SN07) adds expanded formatting with backward-compatible structured notes, matching print rendering and mixed-version backups. See Continuity for automated results and pending real-device checks. Before updating, make and retain a separate JSON backup. After writing v2 notes, do not downgrade to a release without a v2 reader.
+v0.6 (SN06) strengthened document validation, recovery, saves and offline update handling; real-iPad acceptance passed. v0.7.1 (SN07) adds expanded formatting with backward-compatible structured notes, matching print rendering and mixed-version backups. See Continuity for automated results and pending real-device checks. Before updating, make and retain a separate JSON backup. After writing v2 notes, do not downgrade to a release without a v2 reader.
 
 ## Architecture and ownership
 
