@@ -15,8 +15,22 @@ SN06 code commit 6f4a43dfb3b7532735ce6335f092dc6c166d880e was confirmed on main;
 ## Real-device acceptance — 2026-12-20
 Erik confirmed all seven items in the SN06 acceptance checklist were tested and passed: fresh JSON backup; close/reopen online; visible version 0.6.0 in Data & Recovery; existing note checks; test note edit/close/reopen; PDF export and Check for Updates; opening and saving in Airplane Mode. This is user-reported installed-PWA evidence, not an agent-run browser test. SN06 accepted; v0.6.0 release commit 6f4a43dfb3b7532735ce6335f092dc6c166d880e is the verified recovery checkpoint. No runtime or storage changes in this acceptance record.
 
+## SN07 — Expanded formatting (v0.7.0)
+Implemented the approved controls: italic, underline, heading/subheading/normal paragraph, ordered and unordered lists, list indent/outdent, yellow highlight toggle, left/center/right alignment, and four text sizes. Existing bold, note title, search, PDF, recovery, autosave and update features remain. Native editor commands restore an editor-owned selection, guard composition, and retain a temporary DOM checkpoint for failed or text-changing commands. Indentation is limited to a selection within a single list; turn off lists before changing paragraph style. The editor and print preview share the structured renderer; no HTML is persisted and no runtime dependency added.
+
+Compatibility: IndexedDB name, version, stores and note IDs unchanged; legacy v1 documents and backups accepted without startup rewrite. New/basic notes can remain v1; expanded formatting produces document v2, which remains v2 after removal of formatting. Title-only edits do not normalize the existing body. Backup v1 remains used for legacy-only notes, v2 for mixed data; both read and validate fully before atomic restore. Rejected unsupported records remain recoverable through SN06 raw export. Preserve the pre-update JSON backup separately. Once v2 documents exist, do not downgrade to v0.6.0: corrective code must retain the v2 reader.
+
+Automated verification: 43/43 tests, including SN06 regression, mixed legacy and expanded active/deleted notes, exact backup round-trip, simulated failed restore, semantic DOM and print round-trip, malformed input rejection, selection ownership/rollback/composition doubles, offline shell hashes. No native browser integration: local Chromium wrapper has no executable and WebKit is unavailable. Native Safari selection, native command behavior, exact PDF appearance and real IndexedDB durability remain unverified by agent. Automated guard tests do not constitute Safari proof. Release acceptance remains pending real installed-device checks; do not treat SN07 as verified in daily production until those pass.
+
 ## Next action and stop
-SN07 ready for implementation when directed: complete approved expanded formatting, compatible document/backup extension and matching PDF; first prove Safari selection/formatting and migration. No formatting changes authorized within SN06.
+Installed iPad verification (use disposable note first; fresh backup on v0.6.0 before closing/reopening for update):
+1. Existing notes, bold/bullets and deleted notes remain; compare representative content; confirm v0.7.0 in Data & Recovery.
+2. Select text and apply every mark, all sizes and three alignments; test toggling and clearing to normal, and formatting new text with cursor only.
+3. Heading/subheading/normal, numbered/bulleted lists, nested indent/outdent, keyboard and Apple Pencil; reopen and compare formatting/text.
+4. PDF preview and saved PDF: all marks, sizes, headings, list numbering/indentation, highlights and alignments match.
+5. Backup mixed notes; restore on separate test installation or only after safely confirming a separate recoverable backup. Check recently deleted and search.
+6. Offline close/reopen, edit and save; reconnect, Check for Updates; confirm no data lost. Report issues before further increments.
+No further implementation planned until acceptance.
 
 ## Reference
 Module Library START-HERE, Development Principles 3.3, Planning 2.1, versioned-offline-build, pwa-release-order, storage-key-is-not-release-version, local-first-pwa-release. Relevant implementation owners and protection in Foundation. No cross-project changes.

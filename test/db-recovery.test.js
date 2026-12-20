@@ -60,6 +60,18 @@ test("legacy active/deleted records stay intact, failed restore is transactional
   await putNote(newer,first);
   await assert.rejects(putNote({...first,title:"Stale title"},first),/another window/);
   assert.deepEqual(await getNote("a"),newer);
+  const formatted={...note("v2"),document:{version:2,blocks:[{type:"heading",align:"center",spans:[{text:"New",bold:true,italic:true,underline:true,highlight:true,size:"large"}]},{type:"numbered",spans:[{text:"List",bold:false}]}]}};
+  const mixed=[newer,note("b",true),formatted,{...formatted,id:"v2-deleted",deletedAt:"2026-01-03T00:00:00.000Z"}];
+  await replaceAllNotes(mixed);
+  assert.deepEqual(await getAllNotes(),mixed);
+  const mixedBackup=parseBackup(serializeBackup(createBackup(await getAllNotes())));
+  assert.equal(mixedBackup.formatVersion,2);
+  failWrite=true;
+  await assert.rejects(replaceAllNotes(before),/simulated quota/);
+  failWrite=false;
+  assert.deepEqual(await getRawNotes(),mixed);
+  await replaceAllNotes(mixedBackup.notebook.notes);
+  assert.deepEqual(await getAllNotes(),mixed);
   const invalid={...note("c"),document:{version:99,blocks:[]}};
   records.set("c",invalid);
   await assert.rejects(getAllNotes(),/retained|No data was changed/);

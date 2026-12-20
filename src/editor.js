@@ -1,180 +1,289 @@
-import { documentText, emptyParagraph, normalizeDocument } from "./note-model.js";
+import { documentFromBlocks, emptyParagraph, sameMarks } from "./note-model.js";
+import { renderDocument } from "./document-render.js";
 
-export function createEditor(host, initialDocument, onChange, onReadError = () => {}) {
-  host.replaceChildren(...documentToNodes(initialDocument));
+export const FORMAT_COMMANDS = Object.freeze({
+  bold: ["bold"], italic: ["italic"], underline: ["underline"],
+  paragraph: ["formatBlock", "div"], heading: ["formatBlock", "h2"], subheading: ["formatBlock", "h3"],
+  bullet: ["insertUnorderedList"], numbered: ["insertOrderedList"],
+  indent: ["indent"], outdent: ["outdent"],
+  left: ["justifyLeft"], center: ["justifyCenter"], right: ["justifyRight"],
+  small: ["fontSize", "2"], normal: ["fontSize", "3"], large: ["fontSize", "4"], "extra-large": ["fontSize", "5"],
+});
+
+export function createEditor(host, initialDocument, onChange, onReadError = () => {}, onFormatError = () => {}) {
+  const doc = host.ownerDocument;
+  let version = initialDocument.version;
+  host.replaceChildren(...renderDocument(initialDocument, doc));
+  let savedRange = null;
+  let composing = false;
+  let formatting = false;
+  const inside = node => Boolean(node && host.contains(node));
+  const rememberSelection = () => {
+    const selection = doc.getSelection();
+    if (selection?.rangeCount && inside(selection.anchorNode) && inside(selection.focusNode)) {
+      savedRange = selection.getRangeAt(0).cloneRange();
+    }
+  };
+  const read = () => readDocument(host, version);
   const emitChange = () => {
-    try { onChange(readDocument(host)); }
+    if (composing || formatting) return;
+    rememberSelection();
+    try { const model = read(); version = model.version; onChange(model); }
     catch (error) { onReadError(error); }
   };
-  const handleInput = emitChange;
-  host.addEventListener("input", handleInput);
+  const startComposition = () => { composing = true; };
+  const endComposition = () => { composing = false; emitChange(); };
+  host.addEventListener("input", emitChange);
+  host.addEventListener("compositionstart", startComposition);
+  host.addEventListener("compositionend", endComposition);
+  doc.addEventListener("selectionchange", rememberSelection);
+
+  function command(name) {
+    if (composing) { onFormatError("Finish the current text entry before formatting."); return false; }
+    rememberSelection();
+    if (!savedRange || !inside(savedRange.startContainer) || !inside(savedRange.endContainer)) {
+      onFormatError("Tap the note body or select text first.");
+      return false;
+    }
+    // The toolbar may have taken focus on iPad; restore only a range owned by this editor.
+    host.focus({ preventScroll: true });
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(savedRange);
+    const listItem = node => (node.nodeType === 1 ? node : node.parentElement)?.closest("li");
+    if (["indent", "outdent"].includes(name)) {
+      const first = listItem(savedRange.startContainer);
+      const last = listItem(savedRange.endContainer);
+      if (!first || !last || first.parentElement !== last.parentElement) {
+        onFormatError("Select items in the same list to indent or outdent.");
+        return false;
+      }
+      if (name === "indent" && !first.previousElementSibling) {
+        onFormatError("Indent a list item beneath a preceding item.");
+        return false;
+      }
+    }
+    if (["heading", "subheading", "paragraph"].includes(name)
+      && (listItem(savedRange.startContainer) || listItem(savedRange.endContainer))) {
+      onFormatError("Turn off the list before changing its paragraph style.");
+      return false;
+    }
+    // Keep a transient DOM checkpoint for this formatting action only. It is
+    // never saved as HTML. If a browser command loses text or makes unsupported
+    // structure, roll it back before notifying autosave.
+    let before;
+    try { before = read(); }
+    catch { onFormatError("Resolve the current unsaved text before formatting."); return false; }
+    const originalText = host.textContent;
+    const snapshot = [...host.childNodes].map(node => node.cloneNode(true));
+    const originalStyle = host.style.cssText;
+    const bookmark = rangeBookmark(host, savedRange);
+    formatting = true;
+    try {
+      let applied;
+      if (name === "highlight") {
+        const query = name => { try { return doc.queryCommandValue(name); } catch { return ""; } };
+        const current = query("hiliteColor") || query("backColor");
+        const color = isYellow(current) ? "transparent" : "yellow";
+        try { applied = doc.execCommand("hiliteColor", false, color); } catch { applied = false; }
+        if (!applied) applied = doc.execCommand("backColor", false, color);
+      } else {
+        const args = FORMAT_COMMANDS[name];
+        if (!args) return false;
+        applied = doc.execCommand(args[0], false, args[1]);
+      }
+      if (!applied) throw new Error("This formatting action was not applied.");
+      if (host.textContent !== originalText) throw new Error("Formatting would change existing text.");
+      const after = read();
+      if (["indent", "outdent"].includes(name) && JSON.stringify(before.blocks) === JSON.stringify(after.blocks)) throw new Error("List indentation did not change.");
+      version = after.version;
+      rememberSelection();
+      onFormatError("");
+      if (JSON.stringify(before) !== JSON.stringify(after)) onChange(after);
+      return true;
+    } catch (error) {
+      host.replaceChildren(...snapshot);
+      host.style.cssText = originalStyle;
+      savedRange = restoreBookmark(host, bookmark);
+      if (savedRange) { selection.removeAllRanges(); selection.addRange(savedRange); }
+      onFormatError(error.message + " Previous text and formatting retained.");
+      return false;
+    } finally { formatting = false; }
+  }
 
   return {
-    toggleBold() {
-      host.focus({ preventScroll: true });
-      document.execCommand("bold", false);
-      emitChange();
+    command, rememberSelection,
+    forgetSelection: () => { savedRange = null; },
+    toggleBold: () => command("bold"),
+    toggleBullet: () => command("bullet"),
+    read: () => {
+      if (composing) throw new Error("Text entry is still in progress. Finish typing before leaving.");
+      return read();
     },
-    toggleBullet() {
-      host.focus({ preventScroll: true });
-      document.execCommand("insertUnorderedList", false);
-      emitChange();
+    destroy: () => {
+      host.removeEventListener("input", emitChange);
+      host.removeEventListener("compositionstart", startComposition);
+      host.removeEventListener("compositionend", endComposition);
+      doc.removeEventListener("selectionchange", rememberSelection);
     },
-    read: () => readDocument(host),
-    destroy: () => host.removeEventListener("input", handleInput),
   };
 }
 
-export function readDocument(host) {
-  const blocks = [];
-  const children = [...host.childNodes];
-  if (!children.length) return normalizeDocument({ version: 1, blocks: [emptyParagraph()] });
+// DOM paths are used only for rollback of one failed command, not persistence.
+function rangeBookmark(host, range) {
+  function path(node) {
+    const indexes = [];
+    while (node !== host) {
+      indexes.unshift([...node.parentNode.childNodes].indexOf(node));
+      node = node.parentNode;
+    }
+    return indexes;
+  }
+  return [path(range.startContainer), range.startOffset, path(range.endContainer), range.endOffset];
+}
+function restoreBookmark(host, [first, start, last, end]) {
+  try {
+    const resolve = path => path.reduce((node, index) => node.childNodes[index], host);
+    const range = host.ownerDocument.createRange();
+    range.setStart(resolve(first), start); range.setEnd(resolve(last), end);
+    return range;
+  } catch { return null; }
+}
 
-  for (const node of children) extractNode(node, blocks, "paragraph", false);
-  const model = normalizeDocument({ version: 1, blocks: blocks.length ? blocks : [emptyParagraph()] });
-  if (compactText(host.textContent) !== compactText(documentText(model))) {
-    throw new Error("Editor conversion was stopped because it could omit visible text.");
+const BLOCKS = new Set(["DIV", "P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "UL", "OL", "LI"]);
+const isList = node => node.nodeName === "UL" || node.nodeName === "OL";
+const isBlock = node => BLOCKS.has(node.nodeName);
+const hasBlock = node => Boolean(node.childNodes && [...node.childNodes].some(n => isBlock(n) || hasBlock(n)));
+const headingType = node => /^(H1|H2)$/.test(node.nodeName) ? "heading" : /^H[3-6]$/.test(node.nodeName) ? "subheading" : null;
+const attr = (node, key) => node.getAttribute?.(key) ?? null;
+const colorText = value => String(value ?? "").toLowerCase().replace(/\s/g, "");
+function isYellow(value) { return ["yellow", "#ffff00", "#ff0", "rgb(255,255,0)", "rgba(255,255,0,1)"].includes(colorText(value)); }
+
+// Native WebKit/Chromium may generate semantic tags, inline CSS or legacy font tags.
+function fontSize(node) {
+  const font = node.nodeName === "FONT" ? attr(node, "size") : null;
+  const size = String(node.style?.fontSize || font || "").toLowerCase();
+  const mapping = { "1":"small", "2":"small", "3":"normal", "4":"large", "5":"extra-large", "6":"extra-large", "7":"extra-large",
+    "xx-small":"small", "x-small":"small", small:"small", medium:"normal", large:"large", "x-large":"extra-large", "xx-large":"extra-large",
+    "smaller":"small", "larger":"large" };
+  if (mapping[size]) return mapping[size];
+  const match = size.match(/^([\d.]+)(px|pt|em|rem|%)$/);
+  if (!match) return null;
+  let n = Number(match[1]);
+  if (match[2] === "pt") n *= 4/3;
+  else if (match[2] === "em" || match[2] === "rem") n *= 16;
+  else if (match[2] === "%") n *= 0.16;
+  return n <= 14 ? "small" : n <= 17 ? "normal" : n <= 21 ? "large" : "extra-large";
+}
+function marksFor(node, inherited) {
+  const marks = { ...inherited };
+  const style = node.style ?? {};
+  if (["B", "STRONG"].includes(node.nodeName)) marks.bold = true;
+  if (style.fontWeight) marks.bold = style.fontWeight === "bold" || style.fontWeight === "bolder" || Number.parseInt(style.fontWeight, 10) >= 600;
+  if (["EM", "I"].includes(node.nodeName)) marks.italic = true;
+  if (style.fontStyle) marks.italic = /italic|oblique/.test(style.fontStyle);
+  if (node.nodeName === "U") marks.underline = true;
+  const decoration = style.textDecorationLine || style.textDecoration;
+  if (decoration) marks.underline = decoration.includes("underline");
+  if (node.nodeName === "MARK") marks.highlight = true;
+  if (style.backgroundColor) marks.highlight = isYellow(style.backgroundColor);
+  const size = fontSize(node);
+  if (size) marks.size = size;
+  return marks;
+}
+function alignment(node, inherited) {
+  const value = node.style?.textAlign || attr(node, "align");
+  return ["left", "center", "right"].includes(value) ? value : inherited;
+}
+function appendSpan(spans, text, marks) {
+  if (!text) return;
+  const span = { text, bold: Boolean(marks.bold) };
+  for (const key of ["italic", "underline", "highlight"]) if (marks[key]) span[key] = true;
+  if (marks.size && marks.size !== "normal") span.size = marks.size;
+  const last = spans.at(-1);
+  if (last && sameMarks(last, span)) last.text += text;
+  else spans.push(span);
+}
+function makeBlock(type, spans, align, depth = 0) {
+  const block = { type, spans: spans.length ? spans : emptyParagraph().spans };
+  if (align && align !== "left") block.align = align;
+  if (depth) block.depth = depth;
+  return block;
+}
+
+export function readDocument(host, previousVersion = 1) {
+  const blocks = [];
+  extractContainer(host, blocks, "paragraph", { bold: false }, alignment(host, "left"));
+  const model = documentFromBlocks(blocks.length ? blocks : [emptyParagraph()], previousVersion);
+  // Compare exact character order and whitespace other than inserted structural line breaks.
+  // A mismatch rejects the conversion; never overwrite the last good note.
+  const plain = model.blocks.flatMap(b => b.spans.map(s => s.text)).join("");
+  if ((host.textContent ?? "").replace(/\n/g, "") !== plain.replace(/\n/g, "")) {
+    throw new Error("Editor conversion was stopped because it could omit or reorder visible text.");
   }
   return model;
 }
-
-function extractNode(node, blocks, fallbackType, inheritedBold) {
-  if (node.nodeType === 3) {
-    if (node.textContent) blocks.push({ type: fallbackType, spans: [{ text: node.textContent, bold: inheritedBold }] });
-    return;
-  }
-  if (node.nodeName === "BR") { blocks.push(emptyBlock(fallbackType)); return; }
-  const bold = inheritedBold || isBoldElement(node);
-  if (node.nodeName === "UL" || node.nodeName === "OL") {
-    for (const entry of findOwnedListItems(node, bold)) extractListItem(entry.item, blocks, entry.inheritedBold);
-    return;
-  }
-  if (node.nodeName === "LI") { extractListItem(node, blocks, bold); return; }
-  if (isBlockElement(node) || hasBlockDescendant(node)) {
-    extractMixedChildren(node, blocks, fallbackType, bold);
-    return;
-  }
-  blocks.push({ type: fallbackType, spans: collectSpans([node], inheritedBold) });
-}
-
-function findOwnedListItems(list, inheritedBold) {
-  const items = [];
-  const visit = (container, bold) => {
-    for (const child of container.childNodes) {
-      const childBold = bold || isBoldElement(child);
-      if (child.nodeName === "LI") items.push({ item: child, inheritedBold: childBold });
-      else if (child.nodeName !== "UL" && child.nodeName !== "OL" && child.childNodes) visit(child, childBold);
-    }
-  };
-  visit(list, inheritedBold);
-  return items;
-}
-
-function extractListItem(item, blocks, inheritedBold) {
-  const bold = inheritedBold || isBoldElement(item);
-  const nested = findNestedLists(item);
-  blocks.push({ type: "bullet", spans: collectSpans([...item.childNodes], bold) });
-  for (const list of nested) extractNode(list, blocks, "bullet", bold);
-}
-
-function findNestedLists(node) {
-  const lists = [];
-  for (const child of node.childNodes) {
-    if (child.nodeName === "UL" || child.nodeName === "OL") lists.push(child);
-    else if (child.childNodes) lists.push(...findNestedLists(child));
-  }
-  return lists;
-}
-
-function extractMixedChildren(container, blocks, fallbackType, inheritedBold) {
-  const startCount = blocks.length;
-  let inline = [];
+function extractContainer(container, blocks, type, marks, align) {
+  const start = blocks.length;
+  let spans = [];
   const flush = (force = false) => {
-    if (!inline.length && !force) return;
-    blocks.push({ type: fallbackType, spans: collectSpans(inline, inheritedBold) });
-    inline = [];
+    if (spans.length || force) blocks.push(makeBlock(type, spans, align));
+    spans = [];
   };
-
-  for (const child of container.childNodes) {
+  for (const child of container.childNodes ?? []) {
     if (child.nodeName === "BR") { flush(true); continue; }
-    if (isBlockElement(child) || hasBlockDescendant(child)) {
+    if (isBlock(child) || hasBlock(child)) {
       flush();
-      extractNode(child, blocks, fallbackType, inheritedBold);
-    } else inline.push(child);
+      const nextMarks = marksFor(child, marks), nextAlign = alignment(child, align);
+      if (isList(child)) extractList(child, blocks, nextMarks, nextAlign, 0);
+      else if (child.nodeName === "LI") extractItem(child, blocks, "bullet", nextMarks, nextAlign, 0);
+      else extractContainer(child, blocks, headingType(child) || type, nextMarks, nextAlign);
+    } else collectInline(child, spans, marks);
   }
   flush();
-  if (blocks.length === startCount) blocks.push(emptyBlock(fallbackType));
+  if (blocks.length === start) blocks.push(makeBlock(type, [], align));
 }
-
-function collectSpans(nodes, inheritedBold = false) {
-  const spans = [];
-  for (const node of nodes) walk(node, inheritedBold, spans);
-  return spans.length ? spans : [{ text: "", bold: false }];
+function collectInline(node, spans, inherited) {
+  if (node.nodeType === 3) { appendSpan(spans, node.textContent ?? "", inherited); return; }
+  if (node.nodeName === "BR") { appendSpan(spans, "\n", inherited); return; }
+  if (isList(node)) return;
+  const marks = marksFor(node, inherited);
+  for (const child of node.childNodes ?? []) collectInline(child, spans, marks);
 }
-
-function walk(node, inheritedBold, spans) {
-  if (node.nodeType === 3) { appendSpan(spans, node.textContent ?? "", inheritedBold); return; }
-  if (node.nodeName === "BR") return;
-  if (node.nodeName === "UL" || node.nodeName === "OL") return;
-  const bold = inheritedBold || isBoldElement(node);
-  for (const child of node.childNodes) walk(child, bold, spans);
-}
-
-function isBlockElement(node) {
-  return node.nodeName === "DIV" || node.nodeName === "P" || node.nodeName === "UL" || node.nodeName === "OL" || node.nodeName === "LI";
-}
-
-function hasBlockDescendant(node) {
-  return Boolean(node.childNodes && [...node.childNodes].some((child) => isBlockElement(child) || hasBlockDescendant(child)));
-}
-
-function isBoldElement(node) {
-  if (node.nodeName === "B" || node.nodeName === "STRONG") return true;
-  const weight = node.style?.fontWeight;
-  return weight === "bold" || Number.parseInt(weight, 10) >= 600;
-}
-
-function emptyBlock(type) {
-  return type === "bullet" ? { type: "bullet", spans: [{ text: "", bold: false }] } : emptyParagraph();
-}
-
-function compactText(value) {
-  return (value ?? "").replace(/\s/gu, "");
-}
-
-function appendSpan(spans, text, bold) {
-  const previous = spans.at(-1);
-  if (previous?.bold === bold) previous.text += text;
-  else spans.push({ text, bold });
-}
-
-function documentToNodes(value) {
-  const nodes = [];
-  let list = null;
-  for (const block of normalizeDocument(value).blocks) {
-    if (block.type === "bullet") {
-      if (!list) {
-        list = document.createElement("ul");
-        nodes.push(list);
-      }
-      const item = document.createElement("li");
-      appendSpans(item, block.spans);
-      list.append(item);
-      continue;
+function extractList(list, blocks, marks, align, depth) {
+  const type = list.nodeName === "OL" ? "numbered" : "bullet";
+  function visit(container, inherited, inheritedAlign) {
+    for (const child of container.childNodes ?? []) {
+      const next = marksFor(child, inherited), nextAlign = alignment(child, inheritedAlign);
+      if (child.nodeName === "LI") extractItem(child, blocks, type, next, nextAlign, depth);
+      else if (isList(child)) extractList(child, blocks, next, nextAlign, depth + 1);
+      else if (child.childNodes?.length) visit(child, next, nextAlign);
     }
-    list = null;
-    const paragraph = document.createElement("div");
-    appendSpans(paragraph, block.spans);
-    nodes.push(paragraph);
   }
-  return nodes;
+  visit(list, marks, align);
 }
-
-function appendSpans(container, spans) {
-  if (spans.every((span) => !span.text)) { container.append(document.createElement("br")); return; }
-  for (const span of spans) {
-    const text = document.createTextNode(span.text);
-    if (span.bold) { const strong = document.createElement("strong"); strong.append(text); container.append(strong); }
-    else container.append(text);
+function extractItem(item, blocks, type, marks, align, depth) {
+  const nested = [];
+  const spans = [];
+  let itemAlign = align;
+  function walk(node, inherited, currentAlign) {
+    if (isList(node)) { nested.push([node, inherited, currentAlign]); return; }
+    if (node.nodeType === 3) {
+      if (!spans.length && node.textContent) itemAlign = currentAlign;
+      appendSpan(spans, node.textContent ?? "", inherited);
+      return;
+    }
+    if (node.nodeName === "BR") {
+      // Placeholder BR at the end of an empty item is not content.
+      const following = [...(node.parentNode?.childNodes ?? [])].slice([...(node.parentNode?.childNodes ?? [])].indexOf(node) + 1);
+      if (spans.length || following.some(child => !isList(child) && child.textContent)) appendSpan(spans, "\n", inherited);
+      return;
+    }
+    const next = marksFor(node, inherited), nextAlign = alignment(node, currentAlign);
+    if (isBlock(node) && spans.length && !spans.at(-1).text.endsWith("\n") && node.textContent && !hasBlock(node)) appendSpan(spans, "\n", inherited);
+    for (const child of node.childNodes ?? []) walk(child, next, nextAlign);
   }
+  for (const child of item.childNodes ?? []) walk(child, marks, align);
+  blocks.push(makeBlock(type, spans, itemAlign, depth));
+  for (const [list, inherited, listAlign] of nested) extractList(list, blocks, marksFor(list, inherited), alignment(list, listAlign), depth + 1);
 }

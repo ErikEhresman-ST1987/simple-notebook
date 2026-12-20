@@ -110,12 +110,6 @@ async function renderEditor(noteId) {
   const toolbar = element("header", "editor-toolbar");
   const backButton = button("Notebook", "back-button");
   backButton.setAttribute("aria-label", "Back to Notebook");
-  const boldButton = button("B", "format-button");
-  boldButton.setAttribute("aria-label", "Bold selected text");
-  boldButton.title = "Bold";
-  const bulletButton = button("•", "format-button bullet-button");
-  bulletButton.setAttribute("aria-label", "Toggle bullet list");
-  bulletButton.title = "Bullets";
   const pdfButton = button("PDF", "pdf-button");
   pdfButton.setAttribute("aria-label", "Export note as PDF");
   pdfButton.title = "Export as PDF";
@@ -124,8 +118,16 @@ async function renderEditor(noteId) {
   const status = element("span", "save-status", "Saved");
   status.setAttribute("role", "status");
   const actions = element("div", "toolbar-actions");
-  actions.append(boldButton, bulletButton, pdfButton, deleteButton, status);
-  toolbar.append(backButton, actions);
+  actions.append(pdfButton, deleteButton, status);
+  const topRow = element("div", "editor-top-row");
+  topRow.append(backButton, actions);
+  const formatting = element("div", "format-toolbar");
+  formatting.setAttribute("role", "group");
+  formatting.setAttribute("aria-label", "Note formatting");
+  const formatStatus = element("p", "format-status");
+  formatStatus.setAttribute("role", "status");
+  formatStatus.hidden = true;
+  toolbar.append(topRow, formatting, formatStatus);
   const saveError = element("p", "save-error-message");
   saveError.setAttribute("role", "alert");
   saveError.hidden = true;
@@ -150,12 +152,13 @@ async function renderEditor(noteId) {
 
   let draft = structuredClone(note);
   let lastStored = structuredClone(note);
+  let bodyChanged = false;
   let editor;
   let closePrintPreview = () => {};
   const persistence = createPersistence({
     save: async () => {
       draft.title = title.value;
-      draft.document = editor.read();
+      if (bodyChanged) draft.document = editor.read();
       draft.updatedAt = new Date().toISOString();
       const snapshot = structuredClone(draft);
       await putNote(snapshot, lastStored);
@@ -173,19 +176,35 @@ async function renderEditor(noteId) {
   editor = createEditor(
     editorHost,
     draft.document,
-    (documentModel) => { draft.document = documentModel; persistence.markDirty(); },
+    (documentModel) => { bodyChanged = true; draft.document = documentModel; persistence.markDirty(); },
     () => {
+      bodyChanged = true;
       persistence.markDirty();
       status.textContent = "Save blocked — text retained";
       status.dataset.state = "error";
     },
+    message => { formatStatus.textContent = message; formatStatus.hidden = !message; },
   );
 
   title.addEventListener("input", persistence.markDirty);
-  boldButton.addEventListener("pointerdown", (event) => event.preventDefault());
-  boldButton.addEventListener("click", () => editor.toggleBold());
-  bulletButton.addEventListener("pointerdown", (event) => event.preventDefault());
-  bulletButton.addEventListener("click", () => editor.toggleBullet());
+  title.addEventListener("focus", editor.forgetSelection);
+  const addControls = controls => {
+    const group = element("div", "format-group");
+    for (const [command, label, caption] of controls) {
+      const control = button(label, "format-button format-" + command);
+      control.title = caption;
+      control.setAttribute("aria-label", caption);
+      control.addEventListener("pointerdown", event => { editor.rememberSelection(); event.preventDefault(); });
+      control.addEventListener("click", () => editor.command(command));
+      group.append(control);
+    }
+    formatting.append(group);
+  };
+  addControls([["bold","B","Bold"],["italic","I","Italic"],["underline","U","Underline"],["highlight","▰","Toggle yellow highlight"]]);
+  addControls([["paragraph","Text","Normal paragraph"],["heading","H1","Heading"],["subheading","H2","Subheading"]]);
+  addControls([["small","S","Small text"],["normal","M","Normal text size"],["large","L","Large text"],["extra-large","XL","Extra large text"]]);
+  addControls([["bullet","•","Bulleted list"],["numbered","1.","Numbered list"],["outdent","⇤","Outdent list item"],["indent","⇥","Indent list item"]]);
+  addControls([["left","Left","Align left"],["center","Center","Align center"],["right","Right","Align right"]]);
   pdfButton.addEventListener("click", async () => {
     pdfButton.disabled = true;
     try {

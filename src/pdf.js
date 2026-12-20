@@ -1,22 +1,21 @@
+import { renderDocument } from "./document-render.js";
 import { normalizeDocument } from "./note-model.js";
 
 export function createPrintLayout(note) {
+  const document = normalizeDocument(note.document);
+  // Keep the legacy layout projection for compatibility; v2 retains complete blocks.
+  if (document.version === 2) return { title: note.title.trim(), content: structuredClone(document.blocks) };
   const content = [];
   let bullets = null;
-
-  for (const block of normalizeDocument(note.document).blocks) {
+  for (const block of document.blocks) {
     if (block.type === "bullet") {
-      if (!bullets) {
-        bullets = { type: "bullets", items: [] };
-        content.push(bullets);
-      }
+      if (!bullets) { bullets = { type: "bullets", items: [] }; content.push(bullets); }
       bullets.items.push(structuredClone(block.spans));
     } else {
       bullets = null;
       content.push({ type: "paragraph", spans: structuredClone(block.spans) });
     }
   }
-
   return { title: note.title.trim(), content };
 }
 
@@ -44,24 +43,9 @@ export function openPrintPreview(note, { documentRef = document, print = () => w
 
   const article = documentRef.createElement("article");
   article.className = "print-note";
-  const layout = createPrintLayout(note);
-
-  if (layout.title) article.append(element(documentRef, "h1", layout.title));
-  for (const part of layout.content) {
-    if (part.type === "paragraph") {
-      const paragraph = documentRef.createElement("p");
-      appendSpans(documentRef, paragraph, part.spans);
-      article.append(paragraph);
-      continue;
-    }
-    const list = documentRef.createElement("ul");
-    for (const spans of part.items) {
-      const item = documentRef.createElement("li");
-      appendSpans(documentRef, item, spans);
-      list.append(item);
-    }
-    article.append(list);
-  }
+  const title = note.title.trim();
+  if (title) article.append(element(documentRef, "h1", title));
+  article.append(...renderDocument(note.document, documentRef, { print: true }));
 
   preview.append(toolbar, article);
   documentRef.body.append(preview);
@@ -75,17 +59,6 @@ export function openPrintPreview(note, { documentRef = document, print = () => w
   printButton.addEventListener("click", () => print());
   printButton.focus({ preventScroll: true });
   return close;
-}
-
-function appendSpans(documentRef, container, spans) {
-  for (const span of spans) {
-    const text = documentRef.createTextNode(span.text);
-    if (span.bold) {
-      const strong = documentRef.createElement("strong");
-      strong.append(text);
-      container.append(strong);
-    } else container.append(text);
-  }
 }
 
 function element(documentRef, tag, text) {

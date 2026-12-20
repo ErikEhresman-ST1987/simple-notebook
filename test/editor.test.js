@@ -60,7 +60,7 @@ test("wrapped nested lists retain both parent and child text", () => {
   ])]);
   assert.deepEqual(readDocument(tree).blocks, [
     { type: "bullet", spans: [{ text: "Parent", bold: false }] },
-    { type: "bullet", spans: [{ text: "Child", bold: false }] },
+    { type: "bullet", spans: [{ text: "Child", bold: false }], depth: 1 },
   ]);
 });
 

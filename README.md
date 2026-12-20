@@ -31,12 +31,15 @@ v0.4 adds individual-note PDF export through the native browser/iPad print workf
 
 v0.5 adds direct, case-insensitive partial Search across active-note titles and complete structured note text. Search operates on the authoritative notes already loaded for the Notebook screen and adds no index, dependency, alternate database, or persisted search state. This increment remains subject to real-iPad verification.
 
+v0.6 (SN06) strengthened document validation, recovery, saves and offline update handling; real-iPad acceptance passed. v0.7 (SN07) adds expanded formatting with backward-compatible structured notes, matching print rendering and mixed-version backups. See Continuity for automated results and pending real-device checks. Before updating, make and retain a separate JSON backup. After writing v2 notes, do not downgrade to a release without a v2 reader.
+
 ## Architecture and ownership
 
 - `src/db.js` — IndexedDB is the authoritative live notebook store.
 - `src/note-model.js` — the structured document model owns content meaning and validation.
 - `src/editor.js` — translates between native browser editing and the structured model; editor HTML is never authoritative storage.
 - `src/persistence.js` — centralizes debounced and immediate save checkpoints.
+- `src/document-render.js` — shared structured editor and print rendering.
 - `src/pdf.js` — renders individual notes for the native print-to-PDF workflow without owning note data.
 - `src/search.js` — filters active authoritative notes for the Notebook screen without owning or indexing data.
 - `src/backup.js` — owns the portable backup format and complete pre-restore validation.
@@ -44,7 +47,7 @@ v0.5 adds direct, case-insensitive partial Search across active-note titles and 
 - `src/app.js` — navigation and view coordination.
 - `sw.js` — owns application-shell caching only; it never handles notebook data.
 
-Each note is stored as a structured record with an optional title and paragraph blocks containing plain-text spans with an explicit `bold` flag. Arbitrary browser-generated HTML must never be written to IndexedDB.
+Each note is stored as a structured record with an optional title and blocks of plain-text spans. Legacy v1 supports paragraphs, bullets and bold. V2 adds headings, numbered lists, optional list depth/alignment, italic, underline, highlight and four text sizes. Arbitrary browser-generated HTML must never be written to IndexedDB.
 
 ## Data-safety rules
 
