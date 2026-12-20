@@ -46,3 +46,12 @@ test("invalid notes and duplicate identifiers are rejected", () => {
   duplicate.notebook.notes[1].id = "same";
   assert.throws(() => parseBackup(JSON.stringify(duplicate)), /duplicate/);
 });
+
+test("an unknown inline mark or document version cannot produce a partial normal backup", () => {
+  const original = note();
+  original.document.blocks[0].spans[0].italic = true;
+  assert.throws(() => createBackup([original]), /invalid/);
+  const backup = createBackup([note()]);
+  backup.notebook.notes[0].document.version = 2;
+  assert.throws(() => parseBackup(JSON.stringify(backup)), /invalid/);
+});

@@ -14,11 +14,8 @@ export function createNote(now = new Date()) {
 }
 
 export function normalizeDocument(value) {
-  if (!value || value.version !== DOCUMENT_VERSION || !Array.isArray(value.blocks)) return emptyDocument();
-  const blocks = value.blocks
-    .filter((block) => (block?.type === "paragraph" || block?.type === "bullet") && Array.isArray(block.spans))
-    .map((block) => ({ type: block.type, spans: normalizeSpans(block.spans) }));
-  return { version: DOCUMENT_VERSION, blocks: blocks.length ? blocks : [emptyParagraph()] };
+  if (!isValidDocument(value)) throw new Error("Unsupported or invalid note document. Original data has been retained.");
+  return { version: DOCUMENT_VERSION, blocks: value.blocks.map((block) => ({ type: block.type, spans: normalizeSpans(block.spans) })) };
 }
 
 function normalizeSpans(spans) {
@@ -64,13 +61,15 @@ export function isValidDocument(document) {
   return Boolean(
     document &&
     document.version === DOCUMENT_VERSION &&
+    onlyKeys(document, ["version", "blocks"]) &&
     Array.isArray(document.blocks) &&
     document.blocks.length > 0 &&
     document.blocks.every((block) =>
       (block?.type === "paragraph" || block?.type === "bullet") &&
+      onlyKeys(block, ["type", "spans"]) &&
       Array.isArray(block.spans) &&
       block.spans.length > 0 &&
-      block.spans.every((span) => span && typeof span.text === "string" && typeof span.bold === "boolean")
+      block.spans.every((span) => span && typeof span.text === "string" && typeof span.bold === "boolean" && onlyKeys(span, ["text", "bold"]))
     )
   );
 }
@@ -78,3 +77,5 @@ export function isValidDocument(document) {
 function isTimestamp(value) {
   return typeof value === "string" && !Number.isNaN(Date.parse(value));
 }
+
+function onlyKeys(value, keys) { return Object.keys(value).every((key) => keys.includes(key)); }

@@ -44,3 +44,31 @@ test("a failed save remains dirty for retry", async () => {
   assert.equal(persistence.isDirty, false);
   persistence.dispose();
 });
+
+test("a checkpoint drains an edit made during the first write", async () => {
+  const states = [];
+  const gates = [];
+  const p = createPersistence({delay: 60_000, save: () => new Promise(resolve => gates.push(resolve)), onStateChange:s=>states.push(s)});
+  p.markDirty();
+  const first = p.flush();
+  await new Promise(setImmediate);
+  p.markDirty();
+  const checkpoint = p.flush();
+  gates[0]();
+  await new Promise(setImmediate);
+  assert.equal(p.isDirty, true);
+  assert.equal(states.includes("saved"), false);
+  gates[1]();
+  await Promise.all([first, checkpoint]);
+  assert.equal(p.isDirty, false);
+  assert.equal(states.at(-1), "saved");
+  p.dispose();
+});
+test("debounced failed save is handled and remains dirty", async () => {
+  let failed = false;
+  const p = createPersistence({delay: 1, save:async()=>{throw Error("disk");},onStateChange:s=>{if(s==="error") failed=true;}});
+  await new Promise(resolve=>{p.markDirty();setTimeout(resolve,30);});
+  assert.equal(failed,true);
+  assert.equal(p.isDirty,true);
+  p.dispose();
+});

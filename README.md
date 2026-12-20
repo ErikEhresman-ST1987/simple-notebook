@@ -1,5 +1,7 @@
 # Simple Notebook
 
+Project direction: [Goal Box](GOAL-BOX.md) · [Foundation](PROJECT-FOUNDATION.md) · [Continuity](PROJECT-CONTINUITY.md). Current state and verification are recorded in Continuity.
+
 Simple Notebook is a quiet, offline-first personal notebook designed primarily for iPad, with iPhone and desktop compatibility. It should make capturing and continuing a note feel immediate, without turning note-taking into document creation.
 
 ## Product guardrails
@@ -73,3 +75,7 @@ npm test
 ## v0.1 verification baseline
 
 Before expanding the product, verify note creation, keyboard editing, Pencil handwriting-to-text, Bold/unbold selection behavior, title fallback, autosave, reopening, multiple-note ordering, re-editing, keyboard/layout behavior, resilience, and desktop sanity. On the installed iPad PWA, repeat the complete loop in airplane mode. Then use the notebook for several days. Do not begin v0.2 until technical verification passes, no data-loss problem is observed, and the core notebook feels comfortable in genuine use.
+
+## Prepare a release
+
+Bump package.json version, run `npm run prepare-release` and `npm test`; publish the complete coherent release together. The generated worker verifies all shell hashes before installation. In Data & Recovery, Check for Updates reports the running version and waits for all notebook windows to close before activating an update. Never clear browser data to update.

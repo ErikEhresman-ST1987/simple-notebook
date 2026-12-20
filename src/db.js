@@ -1,4 +1,4 @@
-import { isValidStoredNote, normalizeDocument } from "./note-model.js";
+import { isValidStoredNote } from "./note-model.js";
 
 const DATABASE_NAME = "simple-notebook";
 const DATABASE_VERSION = 2;
@@ -40,10 +40,6 @@ async function singleRequest(storeName, mode, action) {
   });
 }
 
-function prepareNote(note) {
-  return { ...note, document: normalizeDocument(note.document) };
-}
-
 export async function listNotes() {
   const notes = await getAllNotes();
   return notes.filter((note) => !note.deletedAt).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -54,19 +50,47 @@ export async function listDeletedNotes() {
   return notes.filter((note) => note.deletedAt).sort((left, right) => right.deletedAt.localeCompare(left.deletedAt));
 }
 
-export async function getAllNotes() {
-  const notes = (await singleRequest(NOTES_STORE, "readonly", (store) => store.getAll())) ?? [];
-  return notes.filter(isValidStoredNote).map(prepareNote);
+// Never silently omit records from the notebook or its backup.
+export async function getRawNotes() {
+  return (await singleRequest(NOTES_STORE, "readonly", (store) => store.getAll())) ?? [];
 }
-
+export async function getAllNotes() {
+  const notes = await getRawNotes();
+  if (!notes.every(isValidStoredNote)) throw new Error("Unsupported or invalid stored notes. No data was changed. Export recovery data before proceeding.");
+  return notes;
+}
 export async function getNote(id) {
   const note = await singleRequest(NOTES_STORE, "readonly", (store) => store.get(id));
-  return isValidStoredNote(note) && !note.deletedAt ? prepareNote(note) : null;
+  if (note === undefined) return null;
+  if (!isValidStoredNote(note)) throw new Error("Unsupported or invalid stored note. Original data has been retained.");
+  return note.deletedAt ? null : note;
 }
 
-export async function putNote(note) {
+export async function putNote(note, expected = null) {
   if (!isValidStoredNote(note)) throw new TypeError("Refusing to store an invalid note.");
-  await singleRequest(NOTES_STORE, "readwrite", (store) => store.put(note));
+  if (expected === null) {
+    await singleRequest(NOTES_STORE, "readwrite", (store) => store.add(note));
+    return note;
+  }
+  // A stale editor must not overwrite a different window's edit, deletion or restore.
+  const database = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const transaction = database.transaction(NOTES_STORE, "readwrite");
+    const store = transaction.objectStore(NOTES_STORE);
+    const request = store.get(note.id);
+    let conflict = false;
+    request.onsuccess = () => {
+      if (!isValidStoredNote(request.result) || JSON.stringify(request.result) !== JSON.stringify(expected)) {
+        conflict = true;
+        transaction.abort();
+        return;
+      }
+      store.put(note);
+    };
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(conflict ? new Error("Note changed in another window. Your unsaved text is still in the editor; copy it before closing.") : transaction.error ?? new Error("Save transaction aborted."));
+  });
   return note;
 }
 

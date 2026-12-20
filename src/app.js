@@ -1,4 +1,4 @@
-import { getNote, listNotes, moveNoteToDeleted, putNote } from "./db.js";
+import { getRawNotes, getNote, listNotes, moveNoteToDeleted, putNote } from "./db.js";
 import { createDataView } from "./data-view.js";
 import { createEditor } from "./editor.js";
 import { createNote, displayTitle, previewText } from "./note-model.js";
@@ -8,14 +8,28 @@ import { searchNotes } from "./search.js";
 
 const app = document.querySelector("#app");
 let activeCleanup = async () => {};
+let activeUrl = location.href;
+let routing = Promise.resolve();
 window.addEventListener("popstate", route);
 route();
 registerServiceWorker();
 
-async function route() {
-  await activeCleanup();
+function route() {
+  const target = location.href;
+  routing = routing.then(() => transition(target));
+  return routing;
+}
+
+async function transition(target) {
+  try { await activeCleanup(); }
+  catch {
+    // In particular, browser Back must not discard a draft after a failed write.
+    history.replaceState({}, "", activeUrl);
+    return;
+  }
   activeCleanup = async () => {};
-  const parameters = new URL(location.href).searchParams;
+  activeUrl = target;
+  const parameters = new URL(target).searchParams;
   const noteId = parameters.get("note");
   try {
     if (noteId) await renderEditor(noteId);
@@ -112,6 +126,9 @@ async function renderEditor(noteId) {
   const actions = element("div", "toolbar-actions");
   actions.append(boldButton, bulletButton, pdfButton, deleteButton, status);
   toolbar.append(backButton, actions);
+  const saveError = element("p", "save-error-message");
+  saveError.setAttribute("role", "alert");
+  saveError.hidden = true;
 
   const paper = element("article", "paper");
   const title = document.createElement("input");
@@ -128,10 +145,11 @@ async function renderEditor(noteId) {
   editorHost.setAttribute("data-placeholder", "Begin writing…");
   editorHost.spellcheck = true;
   paper.append(title, editorHost);
-  view.append(toolbar, paper);
+  view.append(toolbar, saveError, paper);
   app.replaceChildren(view);
 
   let draft = structuredClone(note);
+  let lastStored = structuredClone(note);
   let editor;
   let closePrintPreview = () => {};
   const persistence = createPersistence({
@@ -139,12 +157,17 @@ async function renderEditor(noteId) {
       draft.title = title.value;
       draft.document = editor.read();
       draft.updatedAt = new Date().toISOString();
-      await putNote(structuredClone(draft));
+      const snapshot = structuredClone(draft);
+      await putNote(snapshot, lastStored);
+      lastStored = snapshot;
       document.title = `${displayTitle(draft)} — Simple Notebook`;
     },
-    onStateChange: (state) => {
+    onStateChange: (state, error) => {
       status.textContent = state === "unsaved" ? "Unsaved" : state === "saving" ? "Saving…" : state === "error" ? "Save failed" : "Saved";
       status.dataset.state = state;
+      status.title = state === "error" ? (error?.message ?? "Save failed. Your text remains in the editor.") : "";
+      saveError.hidden = state !== "error";
+      saveError.textContent = state === "error" ? "Save failed. Your text remains in the editor. " + (error?.message ?? "Try again before leaving.") : "";
     },
   });
   editor = createEditor(
@@ -179,6 +202,7 @@ async function renderEditor(noteId) {
     if (!confirm(`Move “${displayTitle(draft)}” to Recently Deleted?`)) return;
     deleteButton.disabled = true;
     try {
+      releaseEditorFocus();
       await persistence.flush();
       await moveNoteToDeleted(draft.id);
       navigateHome();
@@ -190,7 +214,7 @@ async function renderEditor(noteId) {
   });
   backButton.addEventListener("click", async () => {
     backButton.disabled = true;
-    try { await persistence.flush(); navigateHome(); }
+    try { releaseEditorFocus(); await persistence.flush(); navigateHome(); }
     catch { backButton.disabled = false; status.textContent = "Save failed — still on note"; }
   });
 
@@ -199,13 +223,13 @@ async function renderEditor(noteId) {
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", checkpoint);
   activeCleanup = async () => {
-    closePrintPreview();
     releaseEditorFocus();
+    await persistence.flush();
+    closePrintPreview();
     title.removeEventListener("input", persistence.markDirty);
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("pagehide", checkpoint);
     editor.destroy();
-    await persistence.flush().catch(() => {});
     persistence.dispose();
   };
 }
@@ -238,7 +262,23 @@ function button(text, className) { const node = element("button", className, tex
 function renderError(error) {
   console.error(error);
   const panel = element("section", "error-state");
-  panel.append(element("h1", "", "Simple Notebook couldn’t open"), element("p", "", "Your notebook data has not been intentionally changed. Close and reopen the app, then try again."));
+  panel.append(element("h1", "", "Simple Notebook couldn’t open"), element("p", "", error?.message || "Your notebook data has not been intentionally changed. Close and reopen the app, then try again."));
+  const recovery = button("Export recovery data", "secondary-button");
+  const recoveryStatus = element("p", "operation-status");
+  recovery.addEventListener("click", async () => {
+    try {
+      const notes = await getRawNotes();
+      const file = new File([JSON.stringify({ format: "simple-notebook-raw-recovery", notes }, null, 2)], "Simple-Notebook-Recovery.json", { type: "application/json" });
+      if (navigator.share && navigator.canShare?.({files:[file]})) await navigator.share({files:[file]});
+      else {
+        const url = URL.createObjectURL(file);
+        const link = element("a"); link.href = url; link.download = file.name; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      recoveryStatus.textContent = "Recovery file offered. Keep it for assistance; it is not a normal restore file.";
+    } catch (e) { recoveryStatus.textContent = "Recovery export did not finish. No records were changed."; }
+  });
+  panel.append(recovery, recoveryStatus);
   app.replaceChildren(panel);
 }
-function registerServiceWorker() { if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch(console.error)); }
+function registerServiceWorker() { if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(console.error)); }

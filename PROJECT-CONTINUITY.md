@@ -1,0 +1,17 @@
+# Simple Notebook — Project Continuity
+Updated 2026-12-20. Repository ErikEhresman-ST1987/simple-notebook, main. [Goal Box](GOAL-BOX.md), [Foundation](PROJECT-FOUNDATION.md) approved 2026-12-20.
+
+## Current state
+Prior baseline v0.5.0, commit 6a68b16962d3d1d93f716b7cdfee02b2e02298f0, Pages run 35306059713 successful; 24 original tests passed at review. User reported everyday notebook and PDF use successful. Baseline recovery point retained in history. SN06 candidate v0.6.0 retains document/backup v1 and DB v2, no migration or bulk rewrite. Preserve all active/deleted notes and metadata.
+
+## SN06 — Protected Notebook and Update Management
+Approved scope: strict document/read/backup validation, visible raw recovery path, fresh backup read, save queue and navigation failure protection, stale-editor write guard, running version and manual update check, scoped hash-verified shell staging. No expanded formatting. Previously permissive normalization tests intentionally revised to require safe rejection. Native editor/PDF/search retained.
+Local verification: npm test 32/32; node --check for runtime and generator JS passed. Tests use synthetic notes, a transaction double (not actual IndexedDB) and simulated service worker Cache API (not real browser lifecycle). Tests cover rollback on simulated write failure, legacy backup equality, stale edit, partial/mismatched shell, scoped cleanup, offline navigation and retry. Chromium integration attempt blocked by missing executable; no physical iPad or installed PWA test. Browser deployment/device evidence must be distinguished from test results.
+Recovery: prior source checkpoint, no storage clearing, data schema unchanged. Raw recovery export available for invalid data; do not import raw diagnostic file as ordinary backup. Concurrent conflict retains draft in editor; copy it before leaving. Abrupt OS termination may interrupt pending saves.
+
+## Next action and stop
+Verify Pages deployment of the SN06 commit and then user evaluation: make fresh v1 JSON backup, close/reopen online until 0.6.0 visible, check several old notes and deleted notes, edit/test note and reopen, check search/PDF/backup, Check for Updates, close/reopen offline and persist new test edit. Never uninstall or clear website data. Confirm actual installed-PWA behavior and acceptance before proceeding.
+SN07 conditional: complete approved expanded formatting, compatible document/backup extension and matching PDF; first prove Safari selection/formatting and migration. No formatting changes authorized within SN06.
+
+## Reference
+Module Library START-HERE, Development Principles 3.3, Planning 2.1, versioned-offline-build, pwa-release-order, storage-key-is-not-release-version, local-first-pwa-release. Relevant implementation owners and protection in Foundation. No cross-project changes.

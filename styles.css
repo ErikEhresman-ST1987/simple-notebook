@@ -163,3 +163,5 @@ h1 { margin-bottom: 0; font-family: Georgia, "Times New Roman", serif; font-size
   .print-note { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
+
+.save-error-message { margin: 12px auto 0; width: min(calc(100% - 32px), 780px); padding: 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); }

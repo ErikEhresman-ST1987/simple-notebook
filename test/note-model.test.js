@@ -6,7 +6,6 @@ test("normalization permits paragraphs, bullets, and explicit bold spans", () =>
   const normalized = normalizeDocument({ version: 1, blocks: [
     { type: "paragraph", spans: [{ text: "Hello ", bold: false }, { text: "world", bold: true }] },
     { type: "bullet", spans: [{ text: "List item", bold: false }] },
-    { type: "heading", spans: [{ text: "Excluded", bold: false }] },
   ] });
   assert.deepEqual(normalized, { version: 1, blocks: [
     { type: "paragraph", spans: [{ text: "Hello ", bold: false }, { text: "world", bold: true }] },
@@ -14,7 +13,21 @@ test("normalization permits paragraphs, bullets, and explicit bold spans", () =>
   ] });
 });
 
-test("invalid documents become a usable empty document", () => { assert.deepEqual(normalizeDocument({ version: 99, blocks: [] }), emptyDocument()); });
+test("unknown versions, blocks and formatting fail closed, without mutating original", () => {
+  const original = emptyDocument();
+  original.blocks[0].spans[0].text = "Do not lose me";
+  for (const change of [
+    value => value.version = 99,
+    value => value.blocks[0].type = "heading",
+    value => value.blocks[0].spans[0].italic = true,
+  ]) {
+    const value = structuredClone(original);
+    change(value);
+    const before = structuredClone(value);
+    assert.throws(() => normalizeDocument(value), /retained/);
+    assert.deepEqual(value, before);
+  }
+});
 
 test("plain text preserves paragraph boundaries", () => {
   assert.equal(documentText({ version: 1, blocks: [

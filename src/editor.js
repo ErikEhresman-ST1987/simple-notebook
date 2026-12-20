@@ -31,7 +31,7 @@ export function readDocument(host) {
   if (!children.length) return normalizeDocument({ version: 1, blocks: [emptyParagraph()] });
 
   for (const node of children) extractNode(node, blocks, "paragraph", false);
-  const model = normalizeDocument({ version: 1, blocks });
+  const model = normalizeDocument({ version: 1, blocks: blocks.length ? blocks : [emptyParagraph()] });
   if (compactText(host.textContent) !== compactText(documentText(model))) {
     throw new Error("Editor conversion was stopped because it could omit visible text.");
   }

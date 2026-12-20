@@ -1,29 +1,35 @@
 export function createPersistence({ save, delay = 650, onStateChange = () => {} }) {
   let timer = null;
-  let dirty = false;
-  let saving = Promise.resolve();
+  let revision = 0;
+  let committed = 0;
+  let saving = null;
+  const clearTimer = () => { clearTimeout(timer); timer = null; };
 
   function markDirty() {
-    dirty = true;
+    revision += 1;
     onStateChange("unsaved");
-    clearTimeout(timer);
-    timer = setTimeout(() => void flush(), delay);
+    clearTimer();
+    timer = setTimeout(() => { void flush().catch(() => {}); }, delay);
   }
 
   function flush() {
-    clearTimeout(timer);
-    timer = null;
-    if (!dirty) return saving;
-    dirty = false;
-    onStateChange("saving");
-    saving = saving.catch(() => {}).then(save).then(() => onStateChange("saved")).catch((error) => {
-      dirty = true;
-      onStateChange("error", error);
-      throw error;
-    });
+    clearTimer();
+    if (saving) return saving;
+    if (revision === committed) return Promise.resolve();
+    saving = Promise.resolve().then(async () => {
+      // Drain edits made while a write was pending before a navigation can finish.
+      while (committed !== revision) {
+        const target = revision;
+        onStateChange("saving");
+        try { await save(); }
+        catch (error) { onStateChange("error", error); throw error; }
+        committed = target;
+      }
+      clearTimer();
+      onStateChange("saved");
+    }).finally(() => { saving = null; });
     return saving;
   }
 
-  function dispose() { clearTimeout(timer); timer = null; }
-  return { markDirty, flush, dispose, get isDirty() { return dirty; } };
+  return { markDirty, flush, dispose: clearTimer, get isDirty() { return revision !== committed; } };
 }

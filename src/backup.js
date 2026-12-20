@@ -4,7 +4,7 @@ export const BACKUP_FORMAT = "simple-notebook-backup";
 export const BACKUP_VERSION = 1;
 
 export function createBackup(notes, now = new Date()) {
-  if (!Array.isArray(notes) || !notes.every(isValidStoredNote)) throw new TypeError("Cannot back up invalid notebook data.");
+  if (!Array.isArray(notes) || !notes.every(isValidStoredNote) || new Set(notes.map((note) => note.id)).size !== notes.length) throw new TypeError("Cannot back up invalid notebook data.");
   return {
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_VERSION,

@@ -1,3 +1,4 @@
+import { createUpdatePanel } from "./updates.js";
 import { backupFilename, createBackup, parseBackup, serializeBackup } from "./backup.js";
 import {
   deleteAllRecentlyDeleted,
@@ -14,7 +15,7 @@ import { displayTitle, previewText } from "./note-model.js";
 const LAST_BACKUP_KEY = "lastBackupAt";
 
 export async function createDataView({ onBack, onRestoreComplete }) {
-  const [allNotes, deletedNotes, lastBackupAt] = await Promise.all([getAllNotes(), listDeletedNotes(), getMetadata(LAST_BACKUP_KEY)]);
+  const [deletedNotes, lastBackupAt] = await Promise.all([listDeletedNotes(), getMetadata(LAST_BACKUP_KEY)]);
   const view = element("section", "data-view");
   const header = element("header", "data-header");
   const back = button("Notebook", "back-button");
@@ -38,7 +39,7 @@ export async function createDataView({ onBack, onRestoreComplete }) {
     backupButton.disabled = true;
     backupStatus.textContent = "Preparing backup…";
     try {
-      const createdAt = await offerBackupFile(allNotes);
+      const createdAt = await offerBackupFile(await getAllNotes());
       if (!createdAt) { backupStatus.textContent = "Backup canceled."; return; }
       await putMetadata(LAST_BACKUP_KEY, createdAt);
       lastBackup.textContent = `Last backup: ${formatDateTime(createdAt)}`;
@@ -108,7 +109,7 @@ export async function createDataView({ onBack, onRestoreComplete }) {
     for (const note of deletedNotes) list.append(deletedCard(note, onRestoreComplete));
     deletedSection.append(list);
   }
-  view.append(deletedSection);
+  view.append(deletedSection, createUpdatePanel());
   return view;
 }
 
