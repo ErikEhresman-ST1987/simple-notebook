@@ -12,7 +12,6 @@ let activeUrl = location.href;
 let routing = Promise.resolve();
 window.addEventListener("popstate", route);
 route();
-registerServiceWorker();
 
 function route() {
   const target = location.href;
@@ -300,4 +299,3 @@ function renderError(error) {
   panel.append(recovery, recoveryStatus);
   app.replaceChildren(panel);
 }
-function registerServiceWorker() { if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch(console.error)); }

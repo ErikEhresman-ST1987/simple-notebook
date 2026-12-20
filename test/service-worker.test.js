@@ -49,6 +49,27 @@ test("complete shell installation, rejected mixed release, retry and scoped offl
   assert.equal(await response.text(),String(assets.get(base+"index.html")));
   assert.equal(await w.request({url:base+"release.json?check=1",method:"GET",mode:"cors"}),undefined);
   assert.equal(await w.request({url:"https://example.test/other-app/index.html",method:"GET",mode:"navigate"}),undefined);
+  // Safari may evict entries. An exact matching asset can be repaired online;
+  // incompatible release bytes must still be rejected without clearing data.
+  const activeName = [...cachesData.keys()].find(name=>name.startsWith("simple-notebook-shell-"));
+  const activeCache = cachesData.get(activeName);
+  activeCache.delete(base+"src/editor.js");
+  offline=false; mismatch=true;
+  const rejected=await w.request({url:base+"src/editor.js",method:"GET",mode:"cors"});
+  assert.equal(rejected.type,"error");
+  assert.equal(activeCache.has(base+"src/editor.js"),false);
+  mismatch=false;
+  const repaired=await w.request({url:base+"src/editor.js",method:"GET",mode:"cors"});
+  assert.equal(await repaired.text(),String(assets.get(base+"src/editor.js")));
+  assert.equal(activeCache.has(base+"src/editor.js"),true);
+  activeCache.delete(base+"index.html");
+  offline=true;
+  const recovery=await w.request({url:base+"?note=existing",method:"GET",mode:"navigate"});
+  assert.match(await recovery.text(),/Keep the app installed/);
+  assert.equal(recovery.headers.get("content-type"),"text/html; charset=utf-8");
+  offline=false;
+  assert.equal(await (await w.request({url:base,method:"GET",mode:"navigate"})).text(),String(assets.get(base+"index.html")));
+  offline=true;
   // Candidate C fails offline; B remains available.
   const next=worker(source.replace(/const CACHE_NAME = "[^"]+"/,'const CACHE_NAME = "simple-notebook-shell-next"'));
   await assert.rejects(next.lifecycle("install"),/offline/);
