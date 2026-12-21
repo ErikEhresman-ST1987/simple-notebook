@@ -90,11 +90,29 @@ test("all non-highlight approved commands have explicit mappings",()=>{
 // Selection/command double: verifies ownership and rollback logic, not WebKit's native behavior.
 function fakeEditor() {
   const root = el("div");
+  function offsetFor(target, offset) {
+    let total=0;
+    const visit=node=>{
+      if(node===target) {
+        total+=node.nodeType===3?offset:node.childNodes.slice(0,offset).map(n=>n.textContent).join("").length;
+        return true;
+      }
+      if(node.nodeType===3) { total+=node.textContent.length; return false; }
+      return node.childNodes.some(visit);
+    };
+    visit(root); return total;
+  }
   const range = (start,end=start) => ({
     startContainer:start,endContainer:end,startOffset:0,endOffset:0,
-    cloneRange(){return range(this.startContainer,this.endContainer);},
+    cloneRange(){const copy=range(this.startContainer,this.endContainer);copy.startOffset=this.startOffset;copy.endOffset=this.endOffset;return copy;},
     setStart(n,o){this.startContainer=n;this.startOffset=o;},
-    setEnd(n,o){this.endContainer=n;this.endOffset=o;}
+    setEnd(n,o){this.endContainer=n;this.endOffset=o;},
+    selectNodeContents(n){this.setStart(n,0);this.setEnd(n,n.nodeType===3?n.textContent.length:n.childNodes.length);},
+    toString(){return root.textContent.slice(offsetFor(this.startContainer,this.startOffset),offsetFor(this.endContainer,this.endOffset));},
+    collapse(toStart){if(toStart)this.setEnd(this.startContainer,this.startOffset);else this.setStart(this.endContainer,this.endOffset);},
+    deleteContents(){if(this.startContainer!==this.endContainer||this.startContainer.nodeType!==3)throw Error("Unsupported test selection");const n=this.startContainer;n.value=n.value.slice(0,this.startOffset)+n.value.slice(this.endOffset);this.collapse(true);},
+    insertNode(node){const n=this.startContainer;if(n.nodeType!==3)throw Error("Unsupported test insertion");const parent=n.parentNode,i=parent.childNodes.indexOf(n);const tail=t(n.value.slice(this.startOffset));n.value=n.value.slice(0,this.startOffset);node.parentNode=parent;tail.parentNode=parent;parent.childNodes.splice(i+1,0,node,tail);},
+    setStartAfter(n){this.setStart(n.parentNode,n.parentNode.childNodes.indexOf(n)+1);}
   });
   const selection = {rangeCount:0,removeAllRanges(){this.rangeCount=0;},addRange(r){this.current=r;this.anchorNode=r.startContainer;this.focusNode=r.endContainer;this.rangeCount=1;},getRangeAt(){return this.current;}};
   const events={};
@@ -102,7 +120,7 @@ function fakeEditor() {
   root.focus=()=>{};
   root.contains=n=>{while(n){if(n===root)return true;n=n.parentNode;}return false;};
   root.replaceChildren=(...nodes)=>{for(const node of root.childNodes)node.parentNode=null;root.childNodes=[];root.append(...nodes);};
-  root.addEventListener=(name,cb)=>{events[name]=cb;};root.removeEventListener=()=>{};
+  root.addEventListener=(name,cb)=>{events[name]=cb;};root.removeEventListener=name=>{delete events[name];};
   return {root,range,selection,events};
 }
 Node.prototype.cloneNode=function(deep){const node=new Node(this.nodeName,this.value);node.style={...this.style};node.attrs={...this.attrs};if(deep)node.append(...this.childNodes.map(n=>n.cloneNode(true)));return node;};
@@ -156,4 +174,74 @@ test("native list outdent stripping highlight retains original inline marks and 
   const fixed=preserveStructuralMarks(before,after,"outdent");
   assert.deepEqual(fixed.blocks[1],{type:"numbered",align:"center",spans:before.blocks[1].spans});
   assert.deepEqual(preserveStructuralMarks(before,after,"highlight"),after);
+});
+
+function clipboard(plain, html) {
+  const calls=[];
+  const event={prevented:false,preventDefault(){this.prevented=true;},clipboardData:{getData(type){calls.push(type);return type==="text/plain"?plain:html;}}};
+  return {event,calls};
+}
+const plainAgenda="  Meeting agenda 📝\n\n1.  Review\n2.  Discuss\n";
+const blank={version:1,blocks:[block("paragraph","")]};
+test("Word paste reads only plain text, normalizes CRLF, preserves blank lines and trailing line",()=>{
+  const {root,range,selection,events}=fakeEditor(), changes=[], errors=[];
+  const editor=createEditor(root,blank,v=>changes.push(v),()=>{},e=>errors.push(e));
+  selection.addRange(range(root.childNodes[0],root.childNodes[0]));
+  const {event,calls}=clipboard(plainAgenda.replaceAll("\n","\r\n"),'<p class="MsoNormal" style="font-family:Calibri"><o:p>WORD HTML</o:p></p>');
+  root.ownerDocument.execCommand=(cmd,ui,value)=>{
+    assert.equal(cmd,"insertText"); assert.equal(value,plainAgenda);
+    root.replaceChildren(...value.split("\n").map(line=>el("div",[t(line)])));
+    events.input(); return true;
+  };
+  events.paste(event);
+  assert.equal(event.prevented,true); assert.deepEqual(calls,["text/plain"]);
+  assert.equal(changes.length,1); assert.equal(documentText(changes[0]),plainAgenda);
+  assert.equal(changes[0].version,1); assert.equal(errors.at(-1),"");
+  assert.deepEqual(editor.read(),changes[0]);
+  editor.destroy();assert.equal(events.paste,undefined);
+});
+test("email/web paste replaces only the selection, preserving surrounding note text and original marks",()=>{
+  const {root,range,selection,events}=fakeEditor(), changes=[];
+  const value={version:2,blocks:[{type:"paragraph",spans:[span("Before ",{bold:true}),span("OLD"),span(" after",{italic:true})]}]};
+  createEditor(root,value,v=>changes.push(v));
+  const n=root.childNodes[0].childNodes[1];
+  const r=range(n);r.setEnd(n,3);selection.addRange(r);
+  const {event,calls}=clipboard("Email & <site>","<a style='color:red' href='https://example.test'>rich</a>");
+  root.ownerDocument.execCommand=(cmd,ui,content)=>{assert.equal(cmd,"insertText");n.value=content;events.input();return true;};
+  events.paste(event);
+  assert.deepEqual(calls,["text/plain"]);assert.equal(event.prevented,true);
+  assert.equal(changes.length,1);assert.deepEqual(changes[0].blocks[0].spans,[span("Before ",{bold:true}),span("Email & <site>"),span(" after",{italic:true})]);
+});
+test("native paste unavailable: blank note fallback preserves literal tabs, spaces and paragraphs",()=>{
+  const {root,range,selection,events}=fakeEditor(), changes=[];
+  createEditor(root,blank,v=>changes.push(v));
+  selection.addRange(range(root.childNodes[0]));
+  const {event,calls}=clipboard("A\tB\n\n C ","<table><tr><td>A</td><td>B</td></tr></table>");
+  events.paste(event);assert.deepEqual(calls,["text/plain"]);
+  assert.equal(changes.length,1);assert.equal(documentText(changes[0]),"A\tB\n\n C ");
+  assert.equal(changes[0].blocks.length,3);
+});
+test("native paste loses surrounding text: rollback then exact text-node fallback",()=>{
+  const {root,range,selection,events}=fakeEditor(), changes=[];
+  createEditor(root,legacy,v=>changes.push(v));
+  const n=root.childNodes[0].childNodes[0],r=range(n);r.setStart(n,2);r.setEnd(n,5);selection.addRange(r);
+  const {event}=clipboard("X","<b>wrong</b>");
+  root.ownerDocument.execCommand=()=>{root.replaceChildren(el("div",[t("lost")]));events.input();return true;};
+  events.paste(event);
+  assert.equal(changes.length,1);
+  assert.equal(documentText(changes[0]),"  X 📝  \nbold\n");
+  assert.equal(changes[0].blocks[1].spans[0].bold,true);
+});
+test("HTML-only, foreign selection, and paste during composition are refused without changing saved notes",()=>{
+  const {root,range,selection,events}=fakeEditor(), changes=[],errors=[];
+  const editor=createEditor(root,legacy,v=>changes.push(v),()=>{},e=>errors.push(e));
+  selection.addRange(range(root.childNodes[0]));
+  let p=clipboard("","<img src='x'>");events.paste(p.event);
+  assert.equal(p.event.prevented,true);assert.deepEqual(p.calls,["text/plain"]);
+  selection.addRange(range(el("div",[t("foreign")])));p=clipboard("text","<b>text</b>");events.paste(p.event);
+  assert.equal(p.event.prevented,true);
+  selection.addRange(range(root.childNodes[0]));events.compositionstart();p=clipboard("text","<b>text</b>");events.paste(p.event);
+  assert.equal(p.event.prevented,true);assert.deepEqual(p.calls,[]);
+  assert.equal(changes.length,0);assert.equal(errors.length,3);
+  events.compositionend();assert.deepEqual(editor.read(),legacy);
 });

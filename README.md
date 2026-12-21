@@ -82,3 +82,5 @@ Before expanding the product, verify note creation, keyboard editing, Pencil han
 ## Prepare a release
 
 Bump package.json version, run `npm run prepare-release` and `npm test`; publish the complete coherent release together. The generated worker verifies all shell hashes before installation. In Data & Recovery, Check for Updates reports the running version and waits for all notebook windows to close before activating an update. Never clear browser data to update.
+
+Paste into the note body imports plain text only (including line breaks); use the notebook toolbar for formatting. Copied images and HTML-only clipboard content are not imported.

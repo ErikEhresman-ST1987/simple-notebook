@@ -1,4 +1,4 @@
-import { documentFromBlocks, emptyParagraph, sameMarks } from "./note-model.js";
+import { documentFromBlocks, documentText, emptyParagraph, sameMarks } from "./note-model.js";
 import { renderDocument } from "./document-render.js";
 
 export const FORMAT_COMMANDS = Object.freeze({
@@ -33,6 +33,98 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
   };
   const startComposition = () => { composing = true; };
   const endComposition = () => { composing = false; emitChange(); };
+  // Never allow the browser to insert clipboard HTML into this editor.
+  // Keep native insertion (including its undo history) and the normal validated save path.
+  const pastePlainText = event => {
+    event.preventDefault();
+    if (composing) { onFormatError("Finish the current text entry before pasting."); return; }
+    let text;
+    try { text = event.clipboardData?.getData("text/plain"); }
+    catch { onFormatError("Could not read the clipboard. Copy text and try again."); return; }
+    if (!text) { onFormatError("No plain text was available to paste. Copy text and try again."); return; }
+    text = text.replace(/\r\n?/g, "\n");
+    const selection = doc.getSelection();
+    if (!selection?.rangeCount || !inside(selection.anchorNode) || !inside(selection.focusNode)) {
+      onFormatError("Tap the note body or select text before pasting.");
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    if (!inside(range.startContainer) || !inside(range.endContainer)) {
+      onFormatError("Paste only inside the note body.");
+      return;
+    }
+    let before, originalText, snapshot, originalStyle, bookmark, expected;
+    try {
+      before = read();
+      originalText = host.textContent;
+      const [start, end] = textBookmark(host, range);
+      expected = originalText.slice(0, start) + text + originalText.slice(end);
+      snapshot = [...host.childNodes].map(node => node.cloneNode(true));
+      originalStyle = host.style.cssText;
+      bookmark = rangeBookmark(host, range);
+    } catch {
+      onFormatError("Resolve the current unsaved text before pasting.");
+      return;
+    }
+    // Browser insertText can express line breaks as blocks and use nonbreaking
+    // spaces for visible spaces. Verify the complete surrounding text and the
+    // pasted line sequence, not browser-specific DOM or clipboard markup.
+    const visible = value => value.replace(/\u00a0/g, " ");
+    const flat = value => visible(value).replace(/\n/g, "");
+    const validate = () => {
+      const after = read();
+      if (flat(host.textContent) !== flat(expected) || !visible(documentText(after)).includes(visible(text))) {
+        throw new Error("This paste would omit or change text.");
+      }
+      return after;
+    };
+    const reset = () => {
+      host.replaceChildren(...snapshot.map(node => node.cloneNode(true)));
+      host.style.cssText = originalStyle;
+      const restored = restoreBookmark(host, bookmark);
+      if (!restored) throw new Error("Could not restore the paste selection.");
+      selection.removeAllRanges(); selection.addRange(restored);
+      savedRange = restored;
+      return restored;
+    };
+    formatting = true;
+    try {
+      let after;
+      try {
+        if (!doc.execCommand("insertText", false, text)) throw new Error("Native paste not available.");
+        after = validate();
+      } catch {
+        // Native insertion can fail or normalize whitespace on certain browsers.
+        // Restore the original DOM before a text-node-only fallback. A blank note
+        // gets real paragraph blocks so the pasted agenda remains easy to format.
+        const restored = reset();
+        if (documentText(before) === "" && originalText === "") {
+          const plain = documentFromBlocks(text.split("\n").map(line => ({
+            type: "paragraph", spans: [{ text: line, bold: false }]
+          })), before.version);
+          host.replaceChildren(...renderDocument(plain, doc));
+          const tail = doc.createRange();
+          tail.selectNodeContents(host); tail.collapse(false);
+          selection.removeAllRanges(); selection.addRange(tail);
+        } else {
+          restored.deleteContents();
+          const node = doc.createTextNode(text);
+          restored.insertNode(node);
+          restored.setStartAfter(node); restored.collapse(true);
+          selection.removeAllRanges(); selection.addRange(restored);
+        }
+        after = validate();
+      }
+      version = after.version;
+      rememberSelection();
+      onFormatError("");
+      onChange(after);
+    } catch (error) {
+      try { reset(); } catch { /* Original DOM was restored even if selection failed. */ }
+      onFormatError((error?.message || "Plain-text paste failed.") + " Previous text and formatting retained.");
+    } finally { formatting = false; }
+  };
+  host.addEventListener("paste", pastePlainText);
   host.addEventListener("input", emitChange);
   host.addEventListener("compositionstart", startComposition);
   host.addEventListener("compositionend", endComposition);
@@ -46,7 +138,7 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
       return false;
     }
     // The toolbar may have taken focus on iPad; restore only a range owned by this editor.
-    host.focus({ preventScroll: true });
+    if (doc.activeElement !== host) host.focus({ preventScroll: true });
     const selection = doc.getSelection();
     selection.removeAllRanges();
     selection.addRange(savedRange);
@@ -133,6 +225,7 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
       return read();
     },
     destroy: () => {
+      host.removeEventListener("paste", pastePlainText);
       host.removeEventListener("input", emitChange);
       host.removeEventListener("compositionstart", startComposition);
       host.removeEventListener("compositionend", endComposition);
