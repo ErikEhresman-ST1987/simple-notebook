@@ -245,3 +245,79 @@ test("HTML-only, foreign selection, and paste during composition are refused wit
   assert.equal(changes.length,0);assert.equal(errors.length,3);
   events.compositionend();assert.deepEqual(editor.read(),legacy);
 });
+
+test("bullet on a bold iPad-style line preserves marks and caret without native list command", () => {
+  const {root,range,selection}=fakeEditor(), changes=[],errors=[];
+  const value={version:1,blocks:[{type:"paragraph",spans:[span("This is a test",{bold:true})]}]};
+  const editor=createEditor(root,value,v=>changes.push(v),()=>{},e=>errors.push(e));
+  // WebKit may represent the line as a naked styled span followed by a BR.
+  const text=t("This is a test");
+  root.replaceChildren(el("span",[text],{fontWeight:"700"}),el("br"));
+  const r=range(text);r.setStart(text,14);r.collapse(true);selection.addRange(r);
+  root.ownerDocument.execCommand=()=>{throw Error("Native list command must not run");};
+  assert.equal(editor.command("bullet"),true);
+  assert.deepEqual(editor.read(),{version:1,blocks:[{type:"bullet",spans:value.blocks[0].spans}]});
+  assert.equal(selection.anchorNode.textContent,"This is a test");
+  assert.equal(selection.getRangeAt(0).startOffset,14);
+  assert.equal(editor.command("numbered"),true);
+  assert.equal(editor.read().version,2);
+  assert.equal(editor.command("numbered"),true);
+  assert.deepEqual(editor.read(),{...value,version:2});
+  assert.equal(changes.length,3);assert.equal(errors.at(-1),"");
+});
+
+test("multi-line list selection retains all marks, blank lines and adjacent text",()=>{
+  const {root,range,selection}=fakeEditor(), changes=[];
+  const value={version:2,blocks:[block("paragraph","Before"),{type:"paragraph",align:"center",spans:[span("Mixed ",{bold:true}),span("marks",{italic:true,underline:true,highlight:true,size:"extra-large"})]},block("paragraph",""),block("paragraph","Last"),block("paragraph","After")]};
+  const editor=createEditor(root,value,v=>changes.push(v));
+  const first=root.childNodes[1].childNodes[0].childNodes[0], last=root.childNodes[3].childNodes[0];
+  const r=range(first,last);r.setStart(first,1);r.setEnd(last,2);selection.addRange(r);
+  assert.equal(editor.command("bullet"),true);
+  const expected={...value,blocks:value.blocks.map((b,i)=>i>=1&&i<=3?{...b,type:"bullet"}:b)};
+  assert.deepEqual(editor.read(),expected);
+  assert.equal(selection.getRangeAt(0).startOffset,1);
+  assert.equal(selection.getRangeAt(0).endOffset,2);
+  assert.equal(editor.command("bullet"),true);
+  assert.deepEqual(editor.read(),value);
+  assert.equal(changes.length,2);
+});
+
+test("empty line and second line after Safari BR get their own list caret",()=>{
+  const {root,range,selection}=fakeEditor(),changes=[];
+  const editor=createEditor(root,blank,v=>changes.push(v));
+  selection.addRange(range(root.childNodes[0]));
+  assert.equal(editor.command("bullet"),true);
+  assert.equal(selection.anchorNode.nodeName,"LI");
+  assert.deepEqual(editor.read(),{version:1,blocks:[block("bullet","")]});
+  const first=t("First"), second=t("Second");
+  root.replaceChildren(el("div",[first,el("br"),second]));
+  const r=range(second);r.setStart(second,0);r.collapse(true);selection.addRange(r);
+  assert.equal(editor.command("bullet"),true);
+  assert.deepEqual(editor.read(),{version:1,blocks:[block("paragraph","First"),block("bullet","Second")]});
+  assert.equal(selection.anchorNode.textContent,"Second");assert.equal(selection.getRangeAt(0).startOffset,0);
+});
+
+test("nested list changes preserve hierarchy and reject orphaning an unselected child",()=>{
+  const {root,range,selection}=fakeEditor(),changes=[],errors=[];
+  const value={version:2,blocks:[block("bullet","Parent"),{type:"bullet",depth:1,spans:[span("Child",{bold:true})]},block("bullet","Sibling")]};
+  const editor=createEditor(root,value,v=>changes.push(v),()=>{},e=>errors.push(e));
+  const parent=root.childNodes[0].childNodes[0],child=parent.childNodes[1].childNodes[0].childNodes[0].childNodes[0];
+  selection.addRange(range(parent.childNodes[0]));
+  assert.equal(editor.command("bullet"),false);assert.match(errors.at(-1),/nested list items/);
+  assert.deepEqual(editor.read(),value);assert.equal(changes.length,0);
+  const r=range(child);r.setStart(child,3);r.collapse(true);selection.addRange(r);
+  assert.equal(editor.command("numbered"),true);
+  assert.deepEqual(editor.read(),{...value,blocks:[value.blocks[0],{...value.blocks[1],type:"numbered"},value.blocks[2]]});
+  assert.equal(selection.anchorNode.textContent,"Child");assert.equal(selection.getRangeAt(0).startOffset,3);
+});
+
+test("select-all element boundaries format all lines including the last nested item",()=>{
+  const {root,range,selection}=fakeEditor();
+  const value={version:2,blocks:[block("paragraph","First"),block("bullet","Parent"),block("bullet","Child",{depth:1})]};
+  const editor=createEditor(root,value,()=>{});
+  const r=range(root);r.setEnd(root,root.childNodes.length);selection.addRange(r);
+  assert.equal(editor.command("numbered"),true);
+  assert.deepEqual(editor.read(),{...value,blocks:value.blocks.map(b=>({...b,type:"numbered"}))});
+  assert.equal(selection.getRangeAt(0).endContainer.textContent,"Child");
+  assert.equal(selection.getRangeAt(0).endOffset,5);
+});

@@ -1,4 +1,4 @@
-import { documentFromBlocks, documentText, emptyParagraph, sameMarks } from "./note-model.js";
+import { documentFromBlocks, documentText, emptyParagraph, sameMarks, isListBlock } from "./note-model.js";
 import { renderDocument } from "./document-render.js";
 
 export const FORMAT_COMMANDS = Object.freeze({
@@ -140,8 +140,11 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
     // The toolbar may have taken focus on iPad; restore only a range owned by this editor.
     if (doc.activeElement !== host) host.focus({ preventScroll: true });
     const selection = doc.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(savedRange);
+    const activeRange = selection.rangeCount ? selection.getRangeAt(0) : null;
+    if (!activeRange || !sameRange(activeRange, savedRange)) {
+      selection.removeAllRanges();
+      selection.addRange(savedRange);
+    }
     const listItem = node => (node.nodeType === 1 ? node : node.parentElement)?.closest("li");
     if (["indent", "outdent"].includes(name)) {
       const first = listItem(savedRange.startContainer);
@@ -164,14 +167,44 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
     // never saved as HTML. If a browser command loses text or makes unsupported
     // structure, roll it back before notifying autosave.
     let before;
-    try { before = read(); }
+    const sources = [];
+    const modelList = name === "bullet" || name === "numbered";
+    try { before = modelList ? readDocument(host, version, sources) : read(); }
     catch { onFormatError("Resolve the current unsaved text before formatting."); return false; }
     const originalText = host.textContent;
     const snapshot = [...host.childNodes].map(node => node.cloneNode(true));
     const originalStyle = host.style.cssText;
     const bookmark = rangeBookmark(host, savedRange);
+    // List toggles operate on validated blocks, not WebKit's native list command:
+    // Safari may insert unexpected wrappers and strip bold when creating a list.
+    let planned, positions;
+    if (modelList) {
+      try {
+        positions = listSelection(host, savedRange, sources);
+        planned = toggleListBlocks(before, positions[0].index, positions[1].index, name);
+      } catch (error) {
+        onFormatError(error.message + " Previous text and formatting retained.");
+        return false;
+      }
+    }
     formatting = true;
     try {
+      if (modelList) {
+        const blockNodes = [];
+        host.replaceChildren(...renderDocument(planned, doc, { blockNodes }));
+        host.style.textAlign = "";
+        savedRange = restoreListSelection(doc, blockNodes, positions);
+        selection.removeAllRanges(); selection.addRange(savedRange);
+        const after = readDocument(host, planned.version);
+        if (JSON.stringify(after) !== JSON.stringify(planned) || host.textContent.replace(/\n/g, "") !== originalText.replace(/\n/g, "")) {
+          throw new Error("Unable to retain all original text and formatting.");
+        }
+        version = after.version;
+        rememberSelection();
+        onFormatError("");
+        onChange(after);
+        return true;
+      }
       let applied;
       if (name === "highlight") {
         const query = name => { try { return doc.queryCommandValue(name); } catch { return ""; } };
@@ -232,6 +265,85 @@ export function createEditor(host, initialDocument, onChange, onReadError = () =
       doc.removeEventListener("selectionchange", rememberSelection);
     },
   };
+}
+
+function sameRange(a, b) {
+  return a.startContainer === b.startContainer && a.startOffset === b.startOffset
+    && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+}
+
+// Convert only selected blocks. Existing spans, alignment and unrelated depth
+// remain identical. Refuse an orphaned nested item instead of silently moving it.
+export function toggleListBlocks(before, start, end, type) {
+  if (!["bullet", "numbered"].includes(type) || start < 0 || end < start || end >= before.blocks.length) {
+    throw new Error("Tap the note body or select text first.");
+  }
+  const remove = before.blocks.slice(start, end + 1).every(block => block.type === type);
+  const blocks = before.blocks.map((block, index) => {
+    if (index < start || index > end) return block;
+    const result = { ...block, type: remove ? "paragraph" : type };
+    if (remove || !isListBlock(block)) delete result.depth;
+    return result;
+  });
+  try { return documentFromBlocks(blocks, before.version); }
+  catch { throw new Error("Select the nested list items too, or outdent them before removing the list."); }
+}
+
+function listSelection(host, range, sources) {
+  const collapsed = range.startContainer === range.endContainer && range.startOffset === range.endOffset;
+  const offsets = textBookmark(host, range);
+  const contains = (ancestor, node) => {
+    for (; node; node = node.parentNode) if (node === ancestor) return true;
+    return false;
+  };
+  function locate(node, offset, isEnd, absolute) {
+    // Element-boundary selections (including Select All) refer to the adjacent
+    // child, whereas text-node selections identify the exact line.
+    let target = node;
+    const preferLast = isEnd || (node.nodeType !== 3 && offset === node.childNodes.length);
+    if (node.nodeType !== 3 && node.childNodes.length) {
+      target = node.childNodes[preferLast && offset > 0 ? offset - 1 : Math.min(offset, node.childNodes.length - 1)];
+    }
+    const matches = sources.map((nodes, index) => ({ nodes, index }))
+      .filter(({nodes}) => nodes.some(source => contains(source, target)));
+    let match = matches.at(-1); // nested LI beats its containing LI
+    if (!match || (isList(target) && !collapsed)) {
+      const descendants = sources.map((nodes,index) => ({nodes,index}))
+        .filter(({nodes}) => nodes.some(source => contains(target, source)));
+      match = (preferLast ? descendants.at(-1) : descendants[0]) || match;
+    }
+    if (!match) throw new Error("Could not identify the selected line.");
+    const first = match.nodes[0];
+    const prefix = host.ownerDocument.createRange();
+    prefix.selectNodeContents(host);
+    prefix.setEnd(first, 0);
+    return { index: match.index, offset: Math.max(0, absolute - prefix.toString().length) };
+  }
+  const start = locate(range.startContainer, range.startOffset, false, offsets[0]);
+  const end = collapsed ? start : locate(range.endContainer, range.endOffset, true, offsets[1]);
+  return [start, end];
+}
+
+function restoreListSelection(doc, blockNodes, positions) {
+  function point({ index, offset }) {
+    const block = blockNodes[index];
+    const nodes = [];
+    function visit(node) {
+      if (isList(node)) return; // descendant list items belong to other blocks
+      if (node.nodeType === 3) nodes.push(node);
+      else for (const child of node.childNodes) visit(child);
+    }
+    visit(block);
+    for (const node of nodes) {
+      if (offset <= node.textContent.length) return [node, offset];
+      offset -= node.textContent.length;
+    }
+    return nodes.length ? [nodes.at(-1), nodes.at(-1).textContent.length] : [block, 0];
+  }
+  const range = doc.createRange();
+  range.setStart(...point(positions[0]));
+  range.setEnd(...point(positions[1]));
+  return range;
 }
 
 const STRUCTURAL_COMMANDS = new Set(["paragraph","heading","subheading","bullet","numbered","indent","outdent","left","center","right"]);
@@ -362,9 +474,9 @@ function makeBlock(type, spans, align, depth = 0) {
   return block;
 }
 
-export function readDocument(host, previousVersion = 1) {
+export function readDocument(host, previousVersion = 1, sources = []) {
   const blocks = [];
-  extractContainer(host, blocks, "paragraph", { bold: false }, alignment(host, "left"));
+  extractContainer(host, blocks, "paragraph", { bold: false }, alignment(host, "left"), sources);
   const model = documentFromBlocks(blocks.length ? blocks : [emptyParagraph()], previousVersion);
   // Compare exact character order and whitespace other than inserted structural line breaks.
   // A mismatch rejects the conversion; never overwrite the last good note.
@@ -374,25 +486,28 @@ export function readDocument(host, previousVersion = 1) {
   }
   return model;
 }
-function extractContainer(container, blocks, type, marks, align) {
+function extractContainer(container, blocks, type, marks, align, sources) {
   const start = blocks.length;
-  let spans = [];
+  let spans = [], nodes = [];
   const flush = (force = false) => {
-    if (spans.length || force) blocks.push(makeBlock(type, spans, align));
-    spans = [];
+    if (spans.length || force) {
+      blocks.push(makeBlock(type, spans, align));
+      sources.push(nodes.length ? nodes : [container]);
+    }
+    spans = []; nodes = [];
   };
   for (const child of container.childNodes ?? []) {
-    if (child.nodeName === "BR") { flush(true); continue; }
+    if (child.nodeName === "BR") { nodes.push(child); flush(true); continue; }
     if (isBlock(child) || hasBlock(child)) {
       flush();
       const nextMarks = marksFor(child, marks), nextAlign = alignment(child, align);
-      if (isList(child)) extractList(child, blocks, nextMarks, nextAlign, 0);
-      else if (child.nodeName === "LI") extractItem(child, blocks, "bullet", nextMarks, nextAlign, 0);
-      else extractContainer(child, blocks, headingType(child) || type, nextMarks, nextAlign);
-    } else collectInline(child, spans, marks);
+      if (isList(child)) extractList(child, blocks, nextMarks, nextAlign, 0, sources);
+      else if (child.nodeName === "LI") extractItem(child, blocks, "bullet", nextMarks, nextAlign, 0, sources);
+      else extractContainer(child, blocks, headingType(child) || type, nextMarks, nextAlign, sources);
+    } else { nodes.push(child); collectInline(child, spans, marks); }
   }
   flush();
-  if (blocks.length === start) blocks.push(makeBlock(type, [], align));
+  if (blocks.length === start) { blocks.push(makeBlock(type, [], align)); sources.push([container]); }
 }
 function collectInline(node, spans, inherited) {
   if (node.nodeType === 3) { appendSpan(spans, node.textContent ?? "", inherited); return; }
@@ -401,19 +516,19 @@ function collectInline(node, spans, inherited) {
   const marks = marksFor(node, inherited);
   for (const child of node.childNodes ?? []) collectInline(child, spans, marks);
 }
-function extractList(list, blocks, marks, align, depth) {
+function extractList(list, blocks, marks, align, depth, sources) {
   const type = list.nodeName === "OL" ? "numbered" : "bullet";
   function visit(container, inherited, inheritedAlign) {
     for (const child of container.childNodes ?? []) {
       const next = marksFor(child, inherited), nextAlign = alignment(child, inheritedAlign);
-      if (child.nodeName === "LI") extractItem(child, blocks, type, next, nextAlign, depth);
-      else if (isList(child)) extractList(child, blocks, next, nextAlign, depth + 1);
+      if (child.nodeName === "LI") extractItem(child, blocks, type, next, nextAlign, depth, sources);
+      else if (isList(child)) extractList(child, blocks, next, nextAlign, depth + 1, sources);
       else if (child.childNodes?.length) visit(child, next, nextAlign);
     }
   }
   visit(list, marks, align);
 }
-function extractItem(item, blocks, type, marks, align, depth) {
+function extractItem(item, blocks, type, marks, align, depth, sources) {
   const nested = [];
   const spans = [];
   let itemAlign = align;
@@ -436,5 +551,6 @@ function extractItem(item, blocks, type, marks, align, depth) {
   }
   for (const child of item.childNodes ?? []) walk(child, marks, align);
   blocks.push(makeBlock(type, spans, itemAlign, depth));
-  for (const [list, inherited, listAlign] of nested) extractList(list, blocks, marksFor(list, inherited), alignment(list, listAlign), depth + 1);
+  sources.push([item]);
+  for (const [list, inherited, listAlign] of nested) extractList(list, blocks, marksFor(list, inherited), alignment(list, listAlign), depth + 1, sources);
 }

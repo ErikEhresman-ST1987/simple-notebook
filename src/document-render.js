@@ -3,7 +3,7 @@ import { normalizeDocument, isListBlock } from "./note-model.js";
 // Both the native editor and print view render the same validated blocks.
 // The resulting DOM is presentation, not persisted HTML.
 const FONT_SIZE = { small: "2", normal: "3", large: "4", "extra-large": "5" };
-export function renderDocument(value, doc, { print = false } = {}) {
+export function renderDocument(value, doc, { print = false, blockNodes = null } = {}) {
   const nodes = [];
   let stack = [];
   for (const block of normalizeDocument(value).blocks) {
@@ -12,6 +12,7 @@ export function renderDocument(value, doc, { print = false } = {}) {
       const node = doc.createElement(block.type === "heading" ? "h2" : block.type === "subheading" ? "h3" : print ? "p" : "div");
       fillBlock(doc, node, block);
       nodes.push(node);
+      blockNodes?.push(node);
       continue;
     }
     const depth = block.depth ?? 0;
@@ -27,6 +28,7 @@ export function renderDocument(value, doc, { print = false } = {}) {
     fillBlock(doc, item, block);
     stack[depth].list.append(item);
     stack[depth].item = item;
+    blockNodes?.push(item);
   }
   return nodes;
 }
