@@ -21,7 +21,7 @@ export function createPrintLayout(note) {
 }
 
 export function openPrintPreview(note, {
-  documentRef = document, print = () => window.print(),
+  documentRef = document,
   makePdf = value => createPdfFile(value, () => documentRef.createElement("canvas")),
   browser = documentRef.defaultView,
 } = {}) {
@@ -37,14 +37,13 @@ export function openPrintPreview(note, {
   const heading = documentRef.createElement("div");
   heading.append(
     element(documentRef, "h2", "PDF Preview"),
-    element(documentRef, "p", "Print normally, or create a local PDF file if the print screen does not open."),
+    element(documentRef, "p", "Create a PDF file to share, save to Files, or download."),
   );
   const actions = documentRef.createElement("div");
   actions.className = "pdf-preview-actions";
   const closeButton = button(documentRef, "Close", "secondary-button");
-  const printButton = button(documentRef, "Print / Save PDF", "primary-button");
   const fileButton = button(documentRef, "Save PDF File", "primary-button");
-  actions.append(closeButton, printButton, fileButton);
+  actions.append(closeButton, fileButton);
   toolbar.append(heading, actions);
 
   const article = documentRef.createElement("article");
@@ -76,16 +75,6 @@ export function openPrintPreview(note, {
     documentRef.body.style.overflow = previousOverflow;
   };
   closeButton.addEventListener("click", close);
-  printButton.addEventListener("click", () => {
-    filePanel.hidden = false;
-    try {
-      // Keep the call in the original tap; OS printing can silently do nothing.
-      print();
-      feedback.textContent = "If the print screen did not open, choose Save PDF File.";
-    } catch {
-      feedback.textContent = "Printing is unavailable here. Choose Save PDF File.";
-    }
-  });
   fileButton.addEventListener("click", () => {
     filePanel.hidden = false;
     if (fileUrl) {
@@ -105,7 +94,7 @@ export function openPrintPreview(note, {
         pdfFile = new browser.File([blob], name, { type: "application/pdf" });
         shareButton.hidden = !(browser.navigator.share && browser.navigator.canShare?.({ files: [pdfFile] }));
       } catch { shareButton.hidden = true; }
-      feedback.textContent = "PDF ready. " + (shareButton.hidden ? "Download it below." : "Share to Files or download it below.") + " This compatibility PDF uses high-resolution page images; text is not selectable.";
+      feedback.textContent = "PDF ready. " + (shareButton.hidden ? "Download it below." : "Share to Files or download it below.") + " This PDF uses high-resolution page images; text is not selectable.";
     } catch (error) {
       feedback.textContent = "Could not prepare PDF: " + (error?.message || "Please retry.") + " Your note is unchanged.";
     }
@@ -121,7 +110,7 @@ export function openPrintPreview(note, {
         : "Sharing did not complete. Try Download PDF.";
     }
   });
-  printButton.focus({ preventScroll: true });
+  fileButton.focus({ preventScroll: true });
   return close;
 }
 

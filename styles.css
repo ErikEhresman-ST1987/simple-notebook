@@ -154,14 +154,7 @@ h1 { margin-bottom: 0; font-family: Georgia, "Times New Roman", serif; font-size
   .panel-heading-row, .deleted-card { align-items: stretch; flex-direction: column; }
   .deleted-card-actions .secondary-button, .deleted-card-actions .danger-button { flex: 1 1 0; }
 }
-@media print {
-  @page { margin: 0.7in; }
-  body { color: #111; background: #fff; }
-  #app { display: none; }
-  .pdf-preview { position: static; overflow: visible; padding: 0; background: #fff; }
-  .pdf-preview-toolbar { display: none; }
-  .print-note { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
-}
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
 
 .save-error-message { margin: 12px auto 0; width: min(calc(100% - 32px), 780px); padding: 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); }
@@ -189,23 +182,18 @@ h1 { margin-bottom: 0; font-family: Georgia, "Times New Roman", serif; font-size
 .writing-surface font[size="3"], .print-note font[size="3"] { font-size: 1em; }
 .writing-surface font[size="4"], .print-note font[size="4"] { font-size: 1.18em; }
 .writing-surface font[size="5"], .print-note font[size="5"] { font-size: 1.42em; }
-.print-note { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 .print-note h2, .print-note h3 { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .editor-toolbar { padding-inline: max(8px, env(safe-area-inset-left)); }
   .editor-top-row .save-status { position: static; transform: none; min-width: 43px; }
   .format-toolbar { gap: 4px 8px; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 3px; }
 }
-@media print {
-  .print-note h2, .print-note h3 { break-after: avoid; }
-  .print-note { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-}
 
-/* Local PDF fallback is a read-only export, never part of the printed note. */
+
+/* Local PDF export is read-only. */
 .pdf-preview-actions { flex-wrap: wrap; justify-content: flex-end; }
 .pdf-file-panel { width: min(calc(100% - 24px), 8.5in); margin: 12px auto 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
 .pdf-file-panel p { margin: 0 0 8px; line-height: 1.45; color: var(--muted); }
 .pdf-file-panel a { display: inline-flex; align-items: center; text-decoration: none; margin-left: 8px; }
 .pdf-file-panel [hidden], .pdf-file-panel[hidden] { display: none !important; }
 @media (max-width: 650px) { .pdf-preview-toolbar { flex-direction: column; align-items: stretch; gap: 12px; } }
-@media print { .pdf-file-panel { display: none !important; } body { overflow: visible !important; } }

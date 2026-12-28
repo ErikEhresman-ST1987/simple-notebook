@@ -13,4 +13,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm run prepare-release
       - run: npm test
+      - run: |
+          for f in src/*.js sw.js scripts/*.js scripts/*.mjs; do node --check "$f" || exit 1; done
+      - run: |
+          cat src/version.js release.json sw.js
