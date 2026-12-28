@@ -57,15 +57,15 @@ test("overlong local PDF is rejected rather than silently truncated",()=>{
   assert.throws(()=>layoutPdf(long,measure),/100-page/);
 });
 
-// Browser UI double: native printing no-op, explicit local file generation,
+// Browser UI double: explicit local file generation,
 // share support/abort, and cleanup. No user notebook or storage involved.
-function fakeBrowser({shareError,failPdf=false,canShare=true,printError=false}={}) {
+function fakeBrowser({shareError,failPdf=false,canShare=true}={}) {
   class El {
     constructor(name){this.name=name;this.children=[];this.style={};this.listeners={};}
     append(...children){this.children.push(...children);for(const child of children)child.parent=this;}
     setAttribute(){}
     addEventListener(event,fn){this.listeners[event]=fn;}
-    focus(){}
+    focus(){this.focused=true;}
     remove(){this.parent.children=this.parent.children.filter(e=>e!==this);}
     click(){return this.listeners.click?.();}
   }
@@ -73,25 +73,24 @@ function fakeBrowser({shareError,failPdf=false,canShare=true,printError=false}={
   const doc={body,querySelector:()=>null,createElement:n=>new El(n),createTextNode:text=>Object.assign(new El("#text"),{textContent:text})};
   const browser={URL:{createObjectURL:blob=>{calls.push(blob.type);return "blob:fake";},revokeObjectURL:url=>calls.push("revoke:"+url)},File,
     navigator:{canShare:()=>canShare,share:async data=>{calls.push(data.files[0].name);if(shareError)throw shareError;}}};
-  const close=openPrintPreview(note,{documentRef:doc,browser,print:()=>{calls.push("print");if(printError)throw Error("print");},
+  const close=openPrintPreview(note,{documentRef:doc,browser,
     makePdf:()=>{if(failPdf)throw Error("render failed");return new Blob(["%PDF"],{type:"application/pdf"});}});
   const find=(name)=>{const walk=e=>e.textContent===name?e:e.children.map(walk).find(Boolean);return walk(body);};
   return {body,find,calls,close};
 }
-test("silent native print has a visible independent PDF fallback, share tap, and URL cleanup",async()=>{
-  const f=fakeBrowser(); f.find("Print / Save PDF").click(); assert.deepEqual(f.calls,["print"]);
-  assert.ok(f.find("If the print screen did not open, choose Save PDF File."));
+test("sole PDF action has initial focus, share tap, and URL cleanup",async()=>{
+  const f=fakeBrowser(); assert.equal(f.find("Print / Save PDF"),undefined); assert.deepEqual(f.calls,[]);
+  assert.equal(f.find("Save PDF File").focused,true);
   f.find("Save PDF File").click();
   assert.equal(f.find("Download PDF").href,"blob:fake");
   assert.equal(f.find("Download PDF").download,"Meeting - test.pdf");
   assert.equal(f.find("Share / Save to Files").hidden,false);
   await f.find("Share / Save to Files").click();
-  assert.deepEqual(f.calls,["print","application/pdf","Meeting - test.pdf"]);
+  assert.deepEqual(f.calls,["application/pdf","Meeting - test.pdf"]);
   f.close(); assert.equal(f.body.children.length,0); assert.equal(f.calls.at(-1),"revoke:blob:fake");
 });
-test("unsupported share, cancelled share, print exception and render failure have explicit fallbacks",async()=>{
-  let f=fakeBrowser({canShare:false,printError:true});f.find("Print / Save PDF").click();
-  assert.ok(f.find("Printing is unavailable here. Choose Save PDF File."));
+test("unsupported share, cancelled share and render failure have explicit fallbacks",async()=>{
+  let f=fakeBrowser({canShare:false});
   f.find("Save PDF File").click();assert.equal(f.find("Share / Save to Files").hidden,true);assert.equal(f.find("Download PDF").hidden,false);
   f=fakeBrowser({shareError:{name:"AbortError"}});f.find("Save PDF File").click();await f.find("Share / Save to Files").click();
   assert.ok(f.find("Sharing cancelled. Your PDF is still ready."));
