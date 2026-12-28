@@ -69,3 +69,6 @@ Deployment: runtime commit 64a04da26d1e5817378400ba7877f2f5697d65a1; all nine bl
 ## v0.7.6 — PDF export simplification
 
 Operator confirmed v0.7.5 independent PDF export on physical iPad and approved retiring native printing. Removed native print action, handler and print-only CSS; retained preview, local PDF generation, share and download. No changes to editor, note model, database or backup/restore. GitHub Actions baseline run 52220656918: 62/62 passed. Candidate run 52221070174: release preparation, 62/62 tests and syntax checks passed. Generated release metadata and service worker transferred from verified release preparation. Physical iPad acceptance of v0.7.6 remains pending.
+
+### v0.7.6 acceptance — 2026-12-27
+GitHub Pages deployment run 52221308385 completed successfully for runtime commit 9c6dbfd4bb9aa55ea90b6522173312c1ab877957. Operator confirmed physical-device testing: “the update is working perfectly.” Increment accepted. Execution fallback documented in Module Library lessons/simple-notebook-instant-ci-fallback.md. No further runtime changes required.
